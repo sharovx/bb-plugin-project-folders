@@ -31,7 +31,6 @@ import { makeSectionMoves } from "./section-move";
 import {
   isAbsoluteRemote,
   joinRemote,
-  normalizeRemote,
   relativeRemote,
   resolveRemote,
   rootOfRemote,
@@ -373,6 +372,7 @@ export const rpcContract = defineRpcContract({
     output: z.object({
       path: z.string(),
       parent: z.string().nullable(),
+      roots: z.array(z.string()),
       directories: z.array(z.object({ name: z.string(), path: z.string() })),
     }),
   },
@@ -380,7 +380,7 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       hostId: z.string().min(1),
       name: z.string().trim().min(1).max(120),
-      path: z.string().trim().min(1),
+      path: z.string().min(1),
     }),
     output: z.object({ id: z.string() }),
   },
@@ -399,7 +399,7 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       projectId: z.string().min(1),
       hostId: z.string().min(1),
-      path: z.string().trim().min(1),
+      path: z.string().min(1),
     }),
     output: z.object({ ok: z.literal(true) }),
   },
@@ -414,7 +414,7 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       projectId: z.string().min(1),
       hostId: z.string().min(1),
-      path: z.string().trim().min(1),
+      path: z.string().min(1),
     }),
     output: z.object({ ok: z.literal(true) }),
   },
@@ -844,6 +844,15 @@ const safeJson = (text: string): unknown => {
   }
 };
 const withinTree = within;
+function resolveProjectDestination(path: string) {
+  if (!isAbsoluteRemote(path) || /[\x00-\x1f]/.test(path))
+    throw userError("srv_path_not_absolute");
+  const destination = resolveRemote(path);
+  if (path !== path.trim() || destination !== destination.trim())
+    throw userError("srv_project_path_whitespace");
+  return destination;
+}
+
 export function resolveFolderPath(root: string, relative: string) {
   if (
     isAbsoluteRemote(relative) ||
@@ -3146,9 +3155,10 @@ export default async function plugin(bb: BbPluginApi) {
         throw userError("srv_finish_chat_moves");
       if (sectionMoves.busyProject(input.projectId))
         throw userError("srv_finish_section_moves");
+      const destination = resolveProjectDestination(input.destination);
       for (const f of folders().filter((f) => f.projectId === input.projectId))
         forgetGithub(f.hostId, f.path);
-      return moves.move(input);
+      return moves.move({ ...input, destination });
     },
     pending_moves: async () => moves.list().filter((m) => !m.complete),
     group_create: async (input) => {
@@ -3473,20 +3483,19 @@ export default async function plugin(bb: BbPluginApi) {
         .call("folder_edit", { ...input, protectedPaths }, { hostId: host.id });
     },
     project_browse: async (input) => {
-      const h = await connectedHost(input.hostId);
+      await connectedHost(input.hostId);
       const d = await bb.sdk.hosts.directory(input);
       return {
         path: d.directory,
         parent: d.parent,
+        roots: d.roots,
         directories: d.entries
           .filter((e) => e.kind === "directory" && !e.name.startsWith("."))
           .map((e) => ({ name: e.name, path: e.path })),
       };
     },
     project_create: async (input) => {
-      if (!isAbsoluteRemote(input.path) || /[\x00-\x1f]/.test(input.path))
-        throw userError("srv_path_not_absolute");
-      const p = normalizeRemote(input.path);
+      const p = resolveProjectDestination(input.path);
       const h = await connectedHost(input.hostId);
       const projects = await bb.sdk.projects.list();
       const taken = projects.find((project) =>
@@ -3520,9 +3529,7 @@ export default async function plugin(bb: BbPluginApi) {
     copy_add: async (input) => {
       if (moves.busy(input.projectId))
         throw userError("srv_project_moving");
-      const p = normalizeRemote(input.path);
-      if (!isAbsoluteRemote(p) || /[\x00-\x1f]/.test(p))
-        throw userError("srv_path_not_absolute");
+      const p = resolveProjectDestination(input.path);
       const h = await connectedHost(input.hostId);
       const project = (await bb.sdk.projects.list()).find(
         (x) => x.id === input.projectId,
@@ -3606,9 +3613,7 @@ export default async function plugin(bb: BbPluginApi) {
     copy_edit: async (input) => {
       if (moves.busy(input.projectId))
         throw userError("srv_project_moving");
-      const p = normalizeRemote(input.path);
-      if (!isAbsoluteRemote(p) || /[\x00-\x1f]/.test(p))
-        throw userError("srv_path_not_absolute");
+      const p = resolveProjectDestination(input.path);
       const h = await connectedHost(input.hostId);
       const project = (await bb.sdk.projects.list()).find(
         (x) => x.id === input.projectId,

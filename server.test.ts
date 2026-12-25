@@ -63,6 +63,44 @@ async function setAgents(
   await call("agents_config_save", config);
 }
 describe("project folder boundaries", () => {
+  it("rejects paths BB would trim before creating a project or a copy", async () => {
+    const h = await setup();
+    try {
+      const call = h.harness.behavior.callRpc;
+      const input = { hostId: "h1", path: "/dest/Work " };
+      await expect(
+        call("project_create", { ...input, name: "Work" }),
+      ).rejects.toThrow("srv_project_path_whitespace");
+      await expect(
+        call("copy_add", { ...input, projectId: "p1" }),
+      ).rejects.toThrow("srv_project_path_whitespace");
+      expect(h.writes).toEqual([]);
+      expect(h.harness.inspection.sdk.callsTo("projects.create")).toEqual([]);
+      expect(h.harness.inspection.sdk.callsTo("projects.sources.add")).toEqual([]);
+    } finally {
+      await h.harness.lifecycle.dispose();
+    }
+  });
+  it("passes the selected host's drive roots through project_browse", async () => {
+    const h = await setup();
+    try {
+      const roots = ["C:\\", "H:\\"];
+      h.harness.inspection.sdk.stub("hosts.directory", async () => ({
+        directory: "H:\\",
+        parent: null,
+        entries: [],
+        roots,
+      }));
+      expect(
+        await h.harness.behavior.callRpc("project_browse", {
+          hostId: "h1",
+          path: "H:\\",
+        }),
+      ).toEqual({ path: "H:\\", parent: null, directories: [], roots });
+    } finally {
+      await h.harness.lifecycle.dispose();
+    }
+  });
   it("accepts nested relative paths and rejects escapes or reserved directories", () => {
     expect(resolveFolderPath("/work", "Мои проекты/Selfy")).toBe(
       "/work/Мои проекты/Selfy",
