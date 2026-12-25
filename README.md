@@ -39,7 +39,9 @@ Workspace                         Project (root folder)
 
 ## Install
 
-Install the `sharovx` fork from `main`. Installing over an existing copy keeps the `project-folders` plugin ID and its data.
+Install the `sharovx` fork from `main`. If you already track this fork, use `bb plugin update project-folders --yes`.
+
+**Switching from another repository.** Both versions use the ID `project-folders`. BB refuses a second managed installation under that ID. First run `bb project-folders backup --out <absolute-path-to-json>` outside the plugin directory and verify the backup. Then run `bb plugin remove project-folders` and install the fork below. Check your tree before making changes. If data is missing, use `bb project-folders restore <absolute-path-to-json> --merge` to restore missing rows.
 
 ```sh
 bb plugin install git:https://github.com/sharovx/bb-plugin-project-folders.git@main --yes

@@ -68,7 +68,9 @@ Workspace                         Проект (корневая папка)
 
 ## Установка
 
-Установите форк `sharovx` из ветки `main`. Установка поверх прежней версии сохраняет идентификатор плагина `project-folders` и его данные.
+Установите форк `sharovx` из ветки `main`. Если уже используете этот форк, для обновления выполните `bb plugin update project-folders --yes`.
+
+**Переход с другого репозитория.** Обе версии используют идентификатор `project-folders`. BB не разрешает вторую установку с тем же идентификатором. Сначала сохраните данные вне каталога плагина командой `bb project-folders backup --out <абсолютный-путь-к-json>` и проверьте копию. Затем выполните `bb plugin remove project-folders` и установите форк командой ниже. Проверьте дерево. Если части данных нет, верните пропущенные записи командой `bb project-folders restore <абсолютный-путь-к-json> --merge`.
 
 ```sh
 bb plugin install git:https://github.com/sharovx/bb-plugin-project-folders.git@main --yes
