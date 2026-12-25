@@ -105,15 +105,23 @@ import {
   useSelectionState,
 } from "./src/modules/sidebar-selection";
 import {
+  chatStyleKey,
   DragGhost,
   dropReasonText,
   evaluateDrop,
+  indexChatTree,
   moveChats,
   PlaceDragGhost,
+  planPlaceDrop,
   rootForChat,
+  saveChatDrop,
+  savePlaceDrop,
+  UNGROUP_KEY,
   usePlaceDrag,
   usePointerDrag,
+  type ChatTarget,
   type DropTargetEntry,
+  type Position,
 } from "./src/modules/sidebar-dnd";
 import { showPluginError } from "./src/shared/ui/notify";
 import { pfDebug } from "./src/shared/ui/debug-log";
@@ -270,8 +278,16 @@ const GuardedSectionEnvironmentInputs = guardSlot(
   LazySectionEnvironmentInputs,
 );
 
-function RowSortMenu() {
+function RowSortMenu({ itemKey }: { itemKey: string }) {
   const [settings, update] = useChatSettings();
+  const { items, saveItem } = usePrefs();
+  const style = items[itemKey];
+  const clearOrder = (field: "chatOrder" | "manualSections", sort?: ChatSort) =>
+    void saveItem(itemKey, {
+      ...style,
+      [field]: undefined,
+      ...(sort && { sort }),
+    }).catch(showPluginError);
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
@@ -280,9 +296,17 @@ function RowSortMenu() {
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         <DropdownMenuLabel>{t("Сортировка чатов")}</DropdownMenuLabel>
+        {style?.chatOrder && (
+          <DropdownMenuItem onSelect={() => clearOrder("chatOrder")}>
+            {t("Сбросить")} · {t("Ручной порядок")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuRadioGroup
-          value={settings.sort}
-          onValueChange={(sort) => update({ sort: sort as ChatSort })}
+          value={style?.chatOrder ? "manual" : style?.sort ?? settings.sort}
+          onValueChange={(sort) => {
+            if (style?.chatOrder || style?.sort) clearOrder("chatOrder", sort as ChatSort);
+            else update({ sort: sort as ChatSort });
+          }}
         >
           <DropdownMenuRadioItem value="activity">
             {t("По активности")}
@@ -297,10 +321,12 @@ function RowSortMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t("Сортировка разделов")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup
-          value={settings.sortSectionsByActivity ? "activity" : "manual"}
-          onValueChange={(value) =>
-            update({ sortSectionsByActivity: value === "activity" })
-          }
+          value={settings.sortSectionsByActivity && !style?.manualSections ? "activity" : "manual"}
+          onValueChange={(value) => {
+            if (value === "activity" && style?.manualSections) clearOrder("manualSections");
+            if (settings.sortSectionsByActivity !== (value === "activity"))
+              update({ sortSectionsByActivity: value === "activity" });
+          }}
         >
           <DropdownMenuRadioItem value="activity">
             {t("Активные сверху")}
@@ -329,6 +355,7 @@ function FolderHeading({
   onToggle,
   onNewChat,
   dropKey,
+  dropPosition,
   onNewProject,
   onNewProjectGroup,
   onAssignProjectGroup,
@@ -374,6 +401,7 @@ function FolderHeading({
   onToggle: () => void;
   onNewChat: () => void;
   dropKey: string;
+  dropPosition?: Position;
   onNewProject: () => void;
   onNewProjectGroup?: () => void;
   onAssignProjectGroup?: () => void;
@@ -413,6 +441,7 @@ function FolderHeading({
         (highlighted && refused ? " pf-drop-refused" : "")
       }
       data-pf-drop-key={dropKey}
+      data-pf-position={dropPosition}
       style={row.style}
       onPointerDown={onPointerDown}
       onContextMenu={(event) => {
@@ -612,7 +641,7 @@ function FolderHeading({
               {hidden ? t("Показать в дереве") : t("Скрыть из дерева")}
             </DropdownMenuItem>
           )}
-          <RowSortMenu />
+          <RowSortMenu itemKey={root ? projectKey(folder.projectId) : folderKey(folder.id)} />
           {notifications && (
             <FolderNotificationsMenu
               resolved={notifications.resolved}
@@ -813,6 +842,7 @@ function Tree(props: PluginThreadListProps) {
   };
   const dropTargetsRef = useRef<Map<string, DropTargetEntry>>(new Map());
   dropTargetsRef.current = new Map();
+  const chatTargets = new Map<string, ChatTarget>();
   useLayoutEffect(() => {
     visibleOrderRef.current = getVisibleOrder();
   });
@@ -983,11 +1013,34 @@ function Tree(props: PluginThreadListProps) {
     }
     if (firstError) setMoveError(errorText(firstError));
   };
+  const orderContext = {
+    rpc, data, threads, items, saveItem,
+    sortSectionsByActivity: listSettings.sortSectionsByActivity,
+  };
+  const applyDrop = async (save: () => Promise<void>) => {
+    if (moveBusy) return;
+    setMoveBusy(true);
+    setMoveError("");
+    setMoveNotice("");
+    try {
+      await save();
+    } catch (e) {
+      showPluginError(e);
+    } finally {
+      refresh();
+      setMoveBusy(false);
+    }
+  };
   const pointerDrag = usePointerDrag({
     scrollElement: props.experimental_scrollElement,
     disabled: moveBusy,
     context: dropContext,
     getDropTarget: (key) => dropTargetsRef.current.get(key),
+    chatTargets,
+    onInsert: (drop) => void applyDrop(async () => {
+      await saveChatDrop(orderContext, drop);
+      selectionStore.clear();
+    }),
     onDrop: (draggedThreads, target, evaluation) => {
       if (evaluation.status === "none") {
         const reason = dropReasonText(evaluation.reasonCode);
@@ -1013,6 +1066,18 @@ function Tree(props: PluginThreadListProps) {
   };
   const placeDrag = usePlaceDrag({
     disabled: moveBusy || pointerDrag.isDragging,
+    scrollElement: props.experimental_scrollElement,
+    resolveTree: (item, row) => planPlaceDrop(
+      item, row, dropTargetsRef.current.get(row.key),
+      { ...data, groupByMachine: prefs.view.groupByMachine },
+    ),
+    onDropTree: (drop) => void applyDrop(async () => {
+      await savePlaceDrop(orderContext, drop);
+      if (drop.position === "inside" && drop.key !== UNGROUP_KEY) {
+        markFoldersOpen([drop.key]);
+        if (drop.kind === "section") expandSections([drop.key]);
+      }
+    }),
     onDropComposer: (item, composer) => {
       void insertPlaceRef({
         folder: item.folder,
@@ -1024,6 +1089,12 @@ function Tree(props: PluginThreadListProps) {
       });
     },
   });
+  const placement = placeDrag.activeDrag?.placement;
+  const placePosition = (key: string) => placement?.key === key ? placement.position : undefined;
+  const draggedPlace = placeDrag.activeDrag?.item;
+  const showUngroup = draggedPlace && "folder" in draggedPlace && draggedPlace.root &&
+    !prefs.view.groupByMachine && !!data.projectGroupMembers[draggedPlace.folder.projectId];
+  const insertion = pointerDrag.activeDrag?.insertion;
 
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -1285,6 +1356,11 @@ function Tree(props: PluginThreadListProps) {
       sort,
       opts?.priorityMode ?? "pinned-first",
     );
+    if (!chatsView) {
+      const entry = dropTargetsRef.current.get(group);
+      const key = chatStyleKey(entry, group);
+      indexChatTree(roots, entry, key, items[key]?.chatOrder, chatTargets);
+    }
     if (props.activeThreadId)
       openChain.current =
         ancestorsInTree(roots, props.activeThreadId) ?? openChain.current;
@@ -1329,6 +1405,7 @@ function Tree(props: PluginThreadListProps) {
           selected={rowSelected}
           bulkTargets={rowSelected ? bulkTargets : undefined}
           dragging={pointerDrag.isDragging}
+          dropPosition={insertion?.key === thread.id ? insertion.position : undefined}
           onRowPointerDown={(event, rowThread) => {
             const order = getVisibleOrder();
             const dragged =
@@ -1529,7 +1606,7 @@ function Tree(props: PluginThreadListProps) {
           (showHidden || !isHidden(c, false)),
       ),
       {
-        enabled: listSettings.sortSectionsByActivity,
+        enabled: listSettings.sortSectionsByActivity && !items[hiddenKey(f, root)]?.manualSections,
         root: false,
         folders: scopedFolders,
         bindings: data.bindings,
@@ -1749,6 +1826,7 @@ function Tree(props: PluginThreadListProps) {
           onToggle={() => !filtering && toggle(nodeKey, folderClosed)}
           onNewChat={() => open(f, root, hostScope)}
           dropKey={nodeKey}
+          dropPosition={placePosition(nodeKey)}
           onNewProject={() => setNewProject(true)}
           onNewProjectGroup={root ? openNewProjectGroup : undefined}
           onAssignProjectGroup={() =>
@@ -1887,6 +1965,18 @@ function Tree(props: PluginThreadListProps) {
         onNewProject={() => setNewProject(true)}
         onNewProjectGroup={openNewProjectGroup}
       />
+      {showUngroup && (
+        <div className="pf-ungroup-wrap">
+          <div
+            className="pf-ungroup"
+            data-pf-drop-key={UNGROUP_KEY}
+            data-pf-position={placePosition(UNGROUP_KEY)}
+          >
+            <Icon name="Folder" />
+            {t("Без группы (верхний уровень)")}
+          </div>
+        </div>
+      )}
       {prefs.view.showViewSwitcher ? (
         <>
           {searchBox}
@@ -1995,7 +2085,7 @@ function Tree(props: PluginThreadListProps) {
                     (showHidden || !isHidden(c, false)),
                 ),
                 {
-                  enabled: listSettings.sortSectionsByActivity,
+                  enabled: listSettings.sortSectionsByActivity && !items[projectKey(p.id)]?.manualSections,
                   root: false,
                   folders: data.folders,
                   bindings: data.bindings,
@@ -2060,6 +2150,7 @@ function Tree(props: PluginThreadListProps) {
                         : "")
                     }
                     data-pf-drop-key={p.id}
+                    data-pf-position={placePosition(p.id)}
                   >
                     <button
                       className={
@@ -2277,12 +2368,17 @@ function Tree(props: PluginThreadListProps) {
                 >
                   <ProjectGroupHeading
                     name={group.name}
+                    dropKey={groupKey}
+                    dropPosition={placePosition(groupKey)}
+                    onPointerDown={(event) => placeDrag.onPointerDown(event, {
+                      projectGroupId: group.id, label: group.name,
+                    })}
                     closed={groupClosed}
                     unread={groupUnread}
                     hidden={groupHidden}
                     look={resolveProjectGroupStyle(group.id, items)}
                     notifications={groupNotifications}
-                    onToggle={() => !filtering && toggle(groupKey, groupClosed)}
+                    onToggle={() => !placeDrag.shouldSuppressClick() && !filtering && toggle(groupKey, groupClosed)}
                     onCreateGroup={openNewProjectGroup}
                     onRename={() =>
                       setProjectGroupForm({ mode: "rename", group })

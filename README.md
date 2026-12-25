@@ -2,14 +2,12 @@
 
 [![BB](https://img.shields.io/badge/BB-%3E%3D0.51-blue.svg)](https://getbb.app)
 [![Plugin SDK](https://img.shields.io/badge/Plugin%20SDK-%3E%3D0.6.216-green.svg)](https://getbb.app)
-[![BB Marketplace](https://img.shields.io/badge/BB%20Marketplace-project--folders-6366f1.svg)](https://getbb.app/marketplace/project-folders)
 [![Languages](https://img.shields.io/badge/Languages-11-8b5cf6.svg)](#built-for-scale--11-languages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![GitHub release](https://img.shields.io/github/v/release/VKirill/bb-plugin-project-folders?color=orange)](https://github.com/VKirill/bb-plugin-project-folders/releases)
 
 > The essential workspace upgrade for BB. Turn BB's flat chat list into a folder-backed tree of projects, sections, and groups across all connected devices — with per-section `AGENTS.md` rules, pinned models and agents, an inline Needs attention tray, multi-select drag-and-drop, hierarchical notifications, optional local message timestamps, restorable archives, and 11 UI locales.
 
-[Русский](README.ru.md) · [BB Marketplace](https://getbb.app/marketplace/project-folders) · [Releases](https://github.com/VKirill/bb-plugin-project-folders/releases) · [Documentation](docs/overview.md) · [Report an issue](https://github.com/VKirill/bb-plugin-project-folders/issues)
+[Русский](README.ru.md) · [Changes](CHANGELOG.md) · [Documentation](docs/overview.md) · [Upstream](https://github.com/VKirill/bb-plugin-project-folders)
 
 ![Projects & Sections — folder-backed sidebar for BB with Tree/Machines/Chats switcher, inactive section folding, PR badges, context usage rings, and footer Needs attention tray.](docs/images/chat-list.webp)
 
@@ -41,10 +39,10 @@ Workspace                         Project (root folder)
 
 ## Install
 
-Install from the **[BB Marketplace](https://getbb.app/marketplace/project-folders)** or run:
+Install the `sharovx` fork from `main`. Installing over an existing copy keeps the `project-folders` plugin ID and its data.
 
 ```sh
-bb plugin install https://github.com/VKirill/bb-plugin-project-folders.git --yes
+bb plugin install git:https://github.com/sharovx/bb-plugin-project-folders.git@main --yes
 ```
 
 Then:
@@ -95,6 +93,9 @@ Then:
 ---
 
 ### Batch control, drag-and-drop & hierarchical notifications
+
+- **Reorder in the sidebar.** Drag a row above or below a sibling. A line marks the insertion point. Drop a project on a group heading to join it, or on **No group (top level)** to leave. Drop a section on a compatible group to nest it. Press `Esc` to cancel.
+- **Arrange chats.** Drop next to another chat in the same project to change its position without changing its working folder. Pinned chats stay first and child chats keep their parents. Open the parent’s **Sorting** menu to reset manual order for that list. Dropping directly on a folder heading still uses the existing workspace move action.
 
 ![Batch Control — sidebar multi-select, batch drag-and-drop, native BB context menu with Bulk Reply and Copy @thread:ID, and folder-level muted notifications.](docs/images/batch-workflow.webp)
 

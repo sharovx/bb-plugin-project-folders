@@ -10,14 +10,23 @@ export function DragGhost({ drag }: { drag: ActivePointerDrag | null }) {
     count === 1
       ? experimental_threadDisplayTitle(drag.threads[0]!)
       : t("Выбрано чатов: {n}").replace("{n}", String(count));
-  const reason = drag.evaluation
-    ? dropReasonText(drag.evaluation.reasonCode)
-    : null;
+  const reason = drag.insertion
+    ? t("Ручной порядок")
+    : drag.evaluation
+      ? dropReasonText(drag.evaluation.reasonCode)
+      : null;
   const refused = drag.evaluation?.status === "none";
 
   return (
     <div
-      className={"pf-drag-ghost" + (refused ? " pf-drag-ghost-refused" : "")}
+      className={
+        "pf-drag-ghost" +
+        (refused
+          ? " pf-drag-ghost-refused"
+          : drag.insertion
+            ? " pf-drag-ghost-ready"
+            : "")
+      }
       style={{ left: drag.x + 12, top: drag.y + 12 }}
       aria-hidden="true"
     >

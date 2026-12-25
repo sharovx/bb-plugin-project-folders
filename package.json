@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-project-folders",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "type": "module",
   "engines": {
     "bb": ">=0.51.0",
@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "Projects & Sections",
-    "description": "Organize BB projects into folder-backed sections with project groups, sidebar search and filters, chat flags, optional message timestamps, section rules, and restorable archives.",
+    "description": "Drag chats, sections, projects and groups in the sidebar. Organize BB projects with folder-backed sections, search, filters, chat flags, rules and restorable archives.",
     "branding": {
       "icon": "Folder"
     },
@@ -89,11 +89,11 @@
   "author": "Kirill Vechkasov",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/VKirill/bb-plugin-project-folders.git"
+    "url": "git+https://github.com/sharovx/bb-plugin-project-folders.git"
   },
-  "homepage": "https://github.com/VKirill/bb-plugin-project-folders",
+  "homepage": "https://github.com/sharovx/bb-plugin-project-folders",
   "bugs": {
-    "url": "https://github.com/VKirill/bb-plugin-project-folders/issues"
+    "url": "https://github.com/sharovx/bb-plugin-project-folders/issues"
   },
   "scripts": {
     "test": "vitest run --testTimeout=15000 --hookTimeout=30000",

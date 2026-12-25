@@ -2,14 +2,12 @@
 
 [![BB](https://img.shields.io/badge/BB-%3E%3D0.51-blue.svg)](https://getbb.app)
 [![Plugin SDK](https://img.shields.io/badge/Plugin%20SDK-%3E%3D0.6.216-green.svg)](https://getbb.app)
-[![BB Marketplace](https://img.shields.io/badge/BB%20Marketplace-project--folders-6366f1.svg)](https://getbb.app/marketplace/project-folders)
 [![Языки](https://img.shields.io/badge/Языки-11-8b5cf6.svg)](#язык-и-синхронизация)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![GitHub release](https://img.shields.io/github/v/release/VKirill/bb-plugin-project-folders?color=orange)](https://github.com/VKirill/bb-plugin-project-folders/releases)
 
 > Базовый плагин организации рабочего пространства для BB. Превращает плоский список чатов в дерево проектов, реальных папок-разделов и групп на всех подключённых устройствах — с правилами `AGENTS.md` и закреплёнными моделями для каждого раздела, выпадающим списком «Требуют внимания», мультивыделением и перетаскиванием пачек чатов, иерархическими уведомлениями, необязательными метками локального времени сообщений, безопасным архивом и 11 языками интерфейса.
 
-[English](README.md) · [Маркетплейс BB](https://getbb.app/marketplace/project-folders) · [Релизы](https://github.com/VKirill/bb-plugin-project-folders/releases) · [Документация](docs/overview.md) · [Сообщить о проблеме](https://github.com/VKirill/bb-plugin-project-folders/issues)
+[English](README.md) · [Изменения](CHANGELOG.md) · [Документация](docs/overview.md) · [Исходный проект](https://github.com/VKirill/bb-plugin-project-folders)
 
 ![Проекты и разделы — дерево папок в боковой панели BB с переключателем видов «Дерево / Машины / Чаты», сворачиванием неактивных разделов, бейджами PR, кольцом контекста и выпадающим списком «Требуют внимания».](docs/images/chat-list.webp)
 
@@ -70,10 +68,10 @@ Workspace                         Проект (корневая папка)
 
 ## Установка
 
-Установите **[Projects & Sections из маркетплейса BB](https://getbb.app/marketplace/project-folders)** или выполните в терминале:
+Установите форк `sharovx` из ветки `main`. Установка поверх прежней версии сохраняет идентификатор плагина `project-folders` и его данные.
 
 ```sh
-bb plugin install https://github.com/VKirill/bb-plugin-project-folders.git --yes
+bb plugin install git:https://github.com/sharovx/bb-plugin-project-folders.git@main --yes
 ```
 
 Затем:
@@ -103,6 +101,9 @@ bb plugin install https://github.com/VKirill/bb-plugin-project-folders.git --yes
 - **Метки времени сообщений** — по желанию показывайте локальное время над своими сообщениями, ответами агента или обоими типами. Можно включить секунды и 24-часовой формат, а при наведении видна полная дата. По умолчанию метки выключены.
 
 ## Мультивыделение, перетаскивание и уведомления
+
+- **Порядок в боковой панели.** Потяните строку к верхнему или нижнему краю соседней. Линия покажет место вставки. Чтобы вложить проект или раздел в группу, отпустите его на заголовке подходящей группы. Чтобы вынести проект из группы, перетащите его в область **Без группы (верхний уровень)**. Клавиша `Esc` отменяет перетаскивание.
+- **Порядок чатов.** Перетащите чат рядом с другим чатом того же проекта. Рабочая папка сохранится. Закреплённые чаты останутся сверху, а дочерние — в своих ветках. Вернуть автоматический порядок можно в меню **Сортировка** родительского раздела или проекта. Если отпустить чат прямо на заголовке папки, сработает прежний перенос с возможной сменой рабочей папки.
 
 ![Управление пачками чатов — мультивыделение, перетаскивание в разделы и сплит, нативное меню BB с Bulk Reply и копированием @thread:ID, приглушение уведомлений по веткам.](docs/images/batch-workflow.webp)
 

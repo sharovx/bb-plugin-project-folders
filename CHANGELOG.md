@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0
+
+- Reorder chats, project groups, projects and sections in the sidebar. Drop on a group to change membership. Chat and section ordering can be reset per list.
+- Merge the [Windows drive selector and path handling fixes](https://github.com/VKirill/bb-plugin-project-folders/pull/44).
+- Track the `sharovx` fork and align development types with BB 0.52.
+
 ## 0.23.0
 
 - Show optional local timestamps above user messages, agent replies, or both. The setting is off by default, supports 12- or 24-hour clocks and optional seconds, and hovering a timestamp shows the full date in the device time zone. Thanks to @Karatt for [#50](https://github.com/VKirill/bb-plugin-project-folders/pull/50).

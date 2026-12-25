@@ -901,6 +901,28 @@ describe("groups", () => {
     }
   });
 
+  it("applies group membership and new section order together or rolls both back", async () => {
+    const h = await setup();
+    const call = h.harness.behavior.callRpc;
+    try {
+      const create = (name: string, folderId: string | null = null) =>
+        call("group_create", { projectId: "p1", folderId, name }) as Promise<F>;
+      const parent = await create("Parent");
+      const child = await create("Child", parent.id);
+      const moving = await create("Moving");
+      const move = (order: string[]) =>
+        call("section_reparent", { folderId: moving.id, parentId: parent.id, order });
+      await expect(move([moving.id, moving.id])).rejects.toThrow(/must be set/);
+      const read = async () => ((await call("list", null)) as { folders: F[] }).folders;
+      expect((await read()).find((f) => f.id === moving.id)?.parentId).toBeNull();
+      await move([moving.id, child.id]);
+      expect((await read()).filter((f) => f.parentId === parent.id).map((f) => f.id))
+        .toEqual([moving.id, child.id]);
+    } finally {
+      await h.harness.lifecycle.dispose();
+    }
+  });
+
   it("moves an existing section into a group and back without touching its folder", async () => {
     const h = await setup();
     const call = h.harness.behavior.callRpc;

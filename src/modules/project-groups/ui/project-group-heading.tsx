@@ -43,6 +43,9 @@ export interface ProjectGroupHeadingProps {
   readonly onDragOver?: React.DragEventHandler<HTMLDivElement>;
   readonly onDragLeave?: React.DragEventHandler<HTMLDivElement>;
   readonly onDrop?: React.DragEventHandler<HTMLDivElement>;
+  readonly dropKey?: string;
+  readonly dropPosition?: "before" | "after" | "inside";
+  readonly onPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }
 
 export function ProjectGroupHeading({
@@ -67,6 +70,9 @@ export function ProjectGroupHeading({
   onDragOver,
   onDragLeave,
   onDrop,
+  dropKey,
+  dropPosition,
+  onPointerDown,
 }: ProjectGroupHeadingProps) {
   useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -80,6 +86,9 @@ export function ProjectGroupHeading({
         (highlighted ? " pf-drop-target" : "")
       }
       style={row.style}
+      data-pf-drop-key={dropKey}
+      data-pf-position={dropPosition}
+      onPointerDown={onPointerDown}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}

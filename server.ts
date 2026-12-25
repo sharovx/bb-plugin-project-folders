@@ -337,6 +337,7 @@ export const rpcContract = defineRpcContract({
       folderId: z.string().min(1),
       /** A group or section id, or null for the project root. */
       parentId: z.string().min(1).nullable(),
+      order: z.array(z.string().min(1)).min(1).optional(),
     }),
     output: z.object({ ok: z.literal(true) }),
   },
@@ -3082,6 +3083,28 @@ export default async function plugin(bb: BbPluginApi) {
   } else {
     bb.onDispose(() => listCache.dispose());
   }
+  const validateProjectOrder = async (ids: string[], complete = false) => {
+    const known = new Set((await roots()).map((r) => r.projectId));
+    if ((complete && ids.length !== known.size) ||
+        new Set(ids).size !== ids.length || ids.some((id) => !known.has(id)))
+      throw userError("srv_reorder_projects");
+    if (ids.some((id) => moves.busy(id)))
+      throw userError("srv_project_moving");
+  };
+  const writeProjectOrder = (ids: string[]) => {
+    db.prepare("DELETE FROM project_order").run();
+    const insert = db.prepare("INSERT INTO project_order VALUES (?,?)");
+    ids.forEach((id, index) => insert.run(id, index));
+  };
+  const writeSectionOrder = (projectId: string, parentId: string | null, ids: string[]) => {
+    const siblings = new Set(folders().filter(
+      (f) => f.projectId === projectId && f.parentId === parentId,
+    ).map((f) => f.id));
+    if (siblings.size !== ids.length || ids.some((id) => !siblings.delete(id)))
+      throw userError("srv_reorder_sections");
+    const update = db.prepare("UPDATE folders SET sort=? WHERE id=?");
+    ids.forEach((id, index) => update.run(index, id));
+  };
   const handlers: PluginRpcHandlers<typeof rpcContract> = {
     ...makeWorkingFolderHandlers(bb, connectedHost, changed),
     ...projectSettingsHandlers(bb, remoteChanged),
@@ -3260,7 +3283,7 @@ export default async function plugin(bb: BbPluginApi) {
       changed();
       return { ok: true as const };
     },
-    section_reparent: async ({ folderId, parentId }) => {
+    section_reparent: async ({ folderId, parentId, order }) => {
       const all = folders();
       const f = all.find((x) => x.id === folderId);
       if (!f) throw userError("srv_section_not_found");
@@ -3301,21 +3324,22 @@ export default async function plugin(bb: BbPluginApi) {
         folderAnchor(current)?.id !== folderAnchor(parent ?? null)?.id
       )
         throw userError("srv_tree_only_same_parent", { section: f.name });
-      if ((f.parentId ?? null) === (parentId ?? null))
+      if (f.parentId === parentId) {
+        if (order) {
+          db.transaction(() => writeSectionOrder(f.projectId, parentId, order))();
+          changed();
+        }
         return { ok: true as const };
-      const sort =
-        (
-          db
-            .prepare(
-              "SELECT COALESCE(MAX(sort), -1) AS m FROM folders WHERE projectId=@projectId AND parentId IS @parentId",
-            )
-            .get({ projectId: f.projectId, parentId }) as { m: number }
-        ).m + 1;
-      db.prepare("UPDATE folders SET parentId=?, sort=? WHERE id=?").run(
-        parentId,
-        sort,
-        f.id,
-      );
+      }
+      db.transaction(() => {
+        const sort = db.prepare(
+          "SELECT COALESCE(MAX(sort), -1) + 1 AS next FROM folders WHERE projectId=? AND parentId IS ?",
+        ).get(f.projectId, parentId) as { next: number };
+        db.prepare("UPDATE folders SET parentId=?, sort=? WHERE id=?").run(
+          parentId, sort.next, f.id,
+        );
+        if (order) writeSectionOrder(f.projectId, parentId, order);
+      })();
       await bbSectionSync.mirrorFolderRenamed(f.id);
       if (readStoredItemStyles()[folderKey(f.id)]?.notifications === undefined) {
         await folderNotifications
@@ -4257,45 +4281,14 @@ export default async function plugin(bb: BbPluginApi) {
     },
     reorder: async (input) => {
       if (input.kind === "projects") {
-        const known = new Set((await roots()).map((r) => r.projectId));
-        const ids = new Set(input.ids);
-        if (
-          ids.size !== input.ids.length ||
-          [...ids].some((id) => !known.has(id))
-        )
-          throw userError("srv_reorder_projects");
-        if (input.ids.some((id) => moves.busy(id)))
-          throw userError("srv_project_moving");
-        db.transaction(() => {
-          db.prepare("DELETE FROM project_order").run();
-          input.ids.forEach((projectId, index) =>
-            db
-              .prepare("INSERT INTO project_order VALUES (?,?)")
-              .run(projectId, index),
-          );
-        })();
+        await validateProjectOrder(input.ids);
+        db.transaction(() => writeProjectOrder(input.ids))();
         remoteChanged();
         return { ok: true as const };
       }
       if (moves.busy(input.projectId))
         throw userError("srv_project_moving");
-      const siblings = folders().filter(
-        (f) =>
-          f.projectId === input.projectId &&
-          (f.parentId ?? null) === (input.parentId ?? null),
-      );
-      const ids = new Set(input.ids);
-      if (
-        ids.size !== input.ids.length ||
-        input.ids.length !== siblings.length ||
-        input.ids.some((id) => !siblings.some((f) => f.id === id))
-      )
-        throw userError("srv_reorder_sections");
-      db.transaction(() => {
-        input.ids.forEach((id, index) =>
-          db.prepare("UPDATE folders SET sort=? WHERE id=?").run(index, id),
-        );
-      })();
+      db.transaction(() => writeSectionOrder(input.projectId, input.parentId, input.ids))();
       changed();
       return { ok: true as const };
     },
@@ -4652,9 +4645,18 @@ export default async function plugin(bb: BbPluginApi) {
       }
       return { ok: true as const };
     },
-    project_group_assign: async ({ projectId, groupId }) => {
-      const prevGroupId = projectGroupsRepo.assignProject(projectId, groupId);
-      changed();
+    project_group_assign: async ({ projectId, groupId, order }) => {
+      if (order) {
+        if (!order.includes(projectId)) throw userError("srv_reorder_projects");
+        await validateProjectOrder(order, true);
+      }
+      const prevGroupId = db.transaction(() => {
+        const previous = projectGroupsRepo.assignProject(projectId, groupId);
+        if (order) writeProjectOrder(order);
+        return previous;
+      })();
+      if (order) remoteChanged();
+      else changed();
       if (prevGroupId !== groupId) {
         const stored = readStoredItemStyles();
         const prevRule = prevGroupId

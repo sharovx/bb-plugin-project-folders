@@ -202,6 +202,29 @@ describe("project-groups server RPC lifecycle", () => {
     return { h, remoteLevels, callRpc };
   }
 
+  it("validates the project order before assigning and refreshes the ordered roots", async () => {
+    const { h } = await setup();
+    try {
+      const call = h.harness.behavior.callRpc;
+      const { id } = await call("project_group_create", { name: "Team" }) as { id: string };
+      const assign = (order: string[]) =>
+        call("project_group_assign", { projectId: "p2", groupId: id, order });
+      const read = async () => await call("list", null) as {
+        roots: { projectId: string }[];
+        projectGroupMembers: Record<string, string>;
+      };
+      await expect(assign(["p2", "p2"])).rejects.toThrow();
+      await expect(assign(["p2"])).rejects.toThrow();
+      expect((await read()).projectGroupMembers).toEqual({});
+      await assign(["p2", "p1"]);
+      const result = await read();
+      expect(result.projectGroupMembers.p2).toBe(id);
+      expect(result.roots.map((root) => root.projectId)).toEqual(["p2", "p1"]);
+    } finally {
+      await h.harness.lifecycle.dispose();
+    }
+  });
+
   it("creates, renames, reorders, assigns, notifies, and deletes project groups cleanly", async () => {
     const { h, remoteLevels } = await setup();
     try {
