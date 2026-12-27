@@ -144,10 +144,13 @@ export const prefsSchema = z.object({
      * running an older version can save; its saved 8 is upgraded again.
      */
     treeGeometry: z.number().int().min(1).optional(),
+    nativeDraftSettings: z.boolean().optional(),
     /** Hidden projects and sections show up again, dimmed, with «Show» in their menu. */
     showHidden: z.boolean(),
+    composePopup: z.boolean().optional(),
     /** Group sidebar projects under collapsible device (machine) headers. */
     groupByMachine: z.boolean().default(false),
+    sharedFiles: z.boolean().optional(),
     /** Show a quick view switcher (Tree / Machines / Chats) below New project. */
     showViewSwitcher: z.boolean().default(false),
     messageTime: messageTimeSchema.optional(),

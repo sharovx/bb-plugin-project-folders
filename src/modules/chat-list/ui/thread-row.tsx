@@ -33,6 +33,7 @@ import {
   LocalizedThreadActionsMenu,
 } from "./thread-action-menu";
 import { ThreadStatusIcon } from "./thread-status-icon";
+import { queuedStatus, QueueGlyph } from "./queued-status";
 import { THREAD_FLAG_ICON } from "./thread-flag-icon";
 
 export interface ThreadRowProps {
@@ -255,6 +256,7 @@ export function ThreadRow({
   };
 
   const status = threadStatus(thread);
+  const queue = queuedStatus(thread);
   const statusIconMode = threadDisplay === "provider-status-icon";
   const classicStatus =
     threadDisplay !== "classic"
@@ -532,6 +534,7 @@ export function ThreadRow({
                   {worksIn.label}
                 </span>
               )}
+              {queue && <QueueGlyph status={queue} />}
               {flagged && (
                 <span
                   className="pf-flag-mark"

@@ -318,6 +318,13 @@ export function ChatSettings() {
         hint={t("Настройки общие для всех устройств.")}
       >
         <SettingRow
+          label={t("Общие файловые вкладки проекта")}
+          hint={t("В боковой панели видны файлы, открытые в других чатах этого проекта. Если закрыть вкладку в одном чате, она закроется во всех чатах проекта, кроме архивных.")}
+          htmlFor="pf-sharedFiles"
+        >
+          <Switch id="pf-sharedFiles" label={t("Общие файловые вкладки проекта")} checked={prefs.view.sharedFiles === true} onChange={value => view({ sharedFiles: value })} />
+        </SettingRow>
+        <SettingRow
           label={t("Показывать переключатель вида в панели")}
           hint={t(
             "Добавляет вверху боковой панели быстрые кнопки переключения между деревом проектов, устройствами и списком последних чатов.",
@@ -337,6 +344,9 @@ export function ChatSettings() {
             }
           />
         </SettingRow>
+        <SettingRow label={t("Запоминать настройки черновика в «Новом чате» bb")} hint={t("Модель, уровень мышления и скорость на этом устройстве. bb может применить их и к следующим чатам.")} htmlFor="pf-nativeDraftSettings">
+          <Switch id="pf-nativeDraftSettings" label={t("Запоминать настройки черновика в «Новом чате» bb")} checked={prefs.view.nativeDraftSettings === true} onChange={value => view({ nativeDraftSettings: value })} />
+        </SettingRow>
         <SettingRow
           label={t("Группировать проекты по машинам")}
           hint={t(
@@ -350,6 +360,9 @@ export function ChatSettings() {
             checked={prefs.view.groupByMachine}
             onChange={(groupByMachine) => view({ groupByMachine })}
           />
+        </SettingRow>
+        <SettingRow label={t("Создавать чат в окне поверх текущего")} hint={t("Создавайте чаты из дерева и панели управления без перехода. Для общего черновика выберите «Новый чат в окне».")} htmlFor="pf-composePopup">
+          <Switch id="pf-composePopup" label={t("Создавать чат в окне поверх текущего")} checked={prefs.view.composePopup === true} onChange={value => view({ composePopup: value })} />
         </SettingRow>
         <SettingRow label={t("Плотность списка")} htmlFor="pf-set-density">
           <select

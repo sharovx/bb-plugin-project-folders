@@ -1,8 +1,13 @@
+import { ancestors, inheritedStyles } from "./src/modules/project-groups";
 import { listAll } from "./list-all";
 import { createBbSectionSync } from "./src/modules/bb-sections";
 import { repoProviderSchema } from "./src/modules/repo-hosting";
 import { makeRepoHosting } from "./src/modules/repo-hosting/server";
 import { agentConfiguration } from "./agent-context";
+import {
+  createSharedFilesModule,
+  sharedFilesRpc,
+} from "./src/modules/shared-files/server";
 import { moveHostContract } from "./move-contract";
 import { makeThreadMoves, RELOCATE_MARKER } from "./thread-move";
 import { handleMessageDispatch } from "./dispatch-hook";
@@ -31,12 +36,14 @@ import { makeSectionMoves } from "./section-move";
 import {
   isAbsoluteRemote,
   joinRemote,
+  rebaseRemotePath,
   relativeRemote,
   resolveRemote,
   rootOfRemote,
   sepFor,
   withinRemote as within,
 } from "./remote-path";
+import { resolveProjectDestination } from "./src/shared/server/project-destination";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { makeExportQueue } from "./export-queue";
@@ -189,7 +196,11 @@ const targetSchema = z.object({
 });
 const createSchema = targetSchema.extend({
   name: z.string().trim().min(1).max(120),
-  relativePath: z.string().trim().min(1).max(1000),
+  relativePath: z
+    .string()
+    .min(1)
+    .max(1000)
+    .refine((value) => value.trim().length > 0),
   allowFresh: z.boolean().optional(),
 });
 /** Where execution defaults are pinned: the whole plugin, a project, a section. */
@@ -260,6 +271,7 @@ export const sectionsContract = defineRpcContract({
 });
 export const rpcContract = defineRpcContract({
   ...treeReadRpc,
+  ...sharedFilesRpc,
   ...i18nRpc,
   ...workingFolderRpc,
   ...machineExecutionRpc,
@@ -680,14 +692,6 @@ export const rpcContract = defineRpcContract({
       ),
     ),
   },
-  section_pick: {
-    input: z.object({
-      projectId: z.string().min(1),
-      hostId: z.string().min(1),
-      folderId: z.string().min(1),
-    }),
-    output: z.object({ ok: z.literal(true) }),
-  },
   section_bb_id: {
     input: z.object({
       folderId: z.string().min(1),
@@ -854,14 +858,6 @@ const safeJson = (text: string): unknown => {
   }
 };
 const withinTree = within;
-function resolveProjectDestination(path: string) {
-  if (!isAbsoluteRemote(path) || /[\x00-\x1f]/.test(path))
-    throw userError("srv_path_not_absolute");
-  const destination = resolveRemote(path);
-  if (path !== path.trim() || destination !== destination.trim())
-    throw userError("srv_project_path_whitespace");
-  return destination;
-}
 
 export function resolveFolderPath(root: string, relative: string) {
   if (
@@ -936,7 +932,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
   } as const;
   const db = bb.storage.database();
-  bb.storage.migrate(db, [
+  const commonMigrations = [
     `CREATE TABLE folders (id TEXT PRIMARY KEY, projectId TEXT NOT NULL, hostId TEXT NOT NULL, parentId TEXT, name TEXT NOT NULL, path TEXT NOT NULL, UNIQUE(projectId,hostId,path))`,
     `CREATE TABLE exports (threadId TEXT PRIMARY KEY, path TEXT, error TEXT, updatedAt INTEGER)`,
     `CREATE TABLE folder_archives (id TEXT PRIMARY KEY, createdAt INTEGER NOT NULL, data TEXT NOT NULL)`,
@@ -987,6 +983,9 @@ export default async function plugin(bb: BbPluginApi) {
     `CREATE TABLE project_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE project_group_members (projectId TEXT PRIMARY KEY, groupId TEXT NOT NULL)`,
     `CREATE TABLE thread_flags (threadId TEXT PRIMARY KEY, flaggedAt INTEGER NOT NULL)`,
+  ];
+  const groupMigration = `CREATE TABLE IF NOT EXISTS fork_group_parents(groupId TEXT PRIMARY KEY, parentId TEXT NOT NULL)`;
+  const sidebarMigrations = [
     `CREATE TABLE sidebar_places (threadId TEXT PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL)`,
     `CREATE TRIGGER sidebar_folder_removed AFTER DELETE ON folders BEGIN
        DELETE FROM sidebar_places WHERE kind='folder' AND id=OLD.id;
@@ -994,6 +993,18 @@ export default async function plugin(bb: BbPluginApi) {
     `CREATE TRIGGER sidebar_group_removed AFTER DELETE ON project_groups BEGIN
        DELETE FROM sidebar_places WHERE kind='group' AND id=OLD.id;
      END`,
+  ];
+  const sidebarFirst =
+    db.prepare("SELECT 1 FROM pragma_table_info('_bb_migrations') WHERE name = 'statement_hash'").get() &&
+    db.prepare("SELECT 1 FROM _bb_migrations WHERE id = ? AND statement_hash = ?").get(
+      commonMigrations.length,
+      createHash("sha256").update(sidebarMigrations[0]!).digest("hex"),
+    );
+  bb.storage.migrate(db, [
+    ...commonMigrations,
+    ...(sidebarFirst
+      ? [...sidebarMigrations, groupMigration]
+      : [groupMigration, ...sidebarMigrations]),
   ]);
   const sidebarPlaces = createSidebarPlaces(bb, db);
   const projectGroupsRepo = createProjectGroupsRepo(db);
@@ -1926,7 +1937,11 @@ export default async function plugin(bb: BbPluginApi) {
    */
   async function folderBase(node: Folder, hostId?: string): Promise<Folder> {
     const anchor = isGroup(node) ? folderAnchor(node) : node;
-    if (anchor && (!hostId || anchor.hostId === hostId)) return anchor;
+    if (anchor) {
+      if (!hostId || anchor.hostId === hostId) return anchor;
+      const bound = bindFolder(anchor, hostId);
+      if (bound) return bound;
+    }
     return target({
       projectId: node.projectId,
       hostId: hostId ?? node.hostId,
@@ -2490,12 +2505,14 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return bindings;
   }
+  const notificationStyles = () => inheritedStyles(projectGroupsRepo.listGroups(),readStoredItemStyles());
   const folderNotifications = createFolderNotificationsSync({
     db,
     sdk: bb.sdk,
     log: bb.log,
     folders,
-    readItemStyles: readStoredItemStyles,
+    readItemStyles: notificationStyles,
+    groupIncludes: (groupId, childId) => ancestors(projectGroupsRepo.listGroups(),childId).some(g=>g.id===groupId),
     projectGroupMembers: () => projectGroupsRepo.listMembers(),
     resolvePlaces: readThreadPlaces,
     resolveBindings: resolveEnvironmentBindings,
@@ -3101,6 +3118,12 @@ export default async function plugin(bb: BbPluginApi) {
   } else {
     bb.onDispose(() => listCache.dispose());
   }
+  const sharedFiles = createSharedFilesModule(
+    bb.sdk,
+    (channel, payload) => bb.realtime.publish(channel, payload),
+    (message) => bb.log.debug(message),
+  );
+  bb.onDispose(sharedFiles.dispose);
   const validateProjectOrder = async (ids: string[], complete = false) => {
     const known = new Set((await roots()).map((r) => r.projectId));
     if ((complete && ids.length !== known.size) ||
@@ -3124,6 +3147,7 @@ export default async function plugin(bb: BbPluginApi) {
     ids.forEach((id, index) => update.run(index, id));
   };
   const handlers: PluginRpcHandlers<typeof rpcContract> = {
+    ...sharedFiles.handlers,
     ...makeWorkingFolderHandlers(bb, connectedHost, changed),
     ...projectSettingsHandlers(bb, remoteChanged),
     ...machineExecutionHandlers(machineExecution),
@@ -3689,8 +3713,7 @@ export default async function plugin(bb: BbPluginApi) {
           withinTree(f.path, oldRoot)
         )
           forgetGithub(f.hostId, f.path);
-      const remap = (q: string) =>
-        withinTree(q, oldRoot) ? p + q.slice(oldRoot.length) : q;
+      const remap = (q: string) => rebaseRemotePath(q, oldRoot, p);
       await bb.sdk.projects.sources.update({
         projectId: project.id,
         sourceId: source.id,
@@ -4239,19 +4262,6 @@ export default async function plugin(bb: BbPluginApi) {
       return { ok: true as const, places: reset.length };
     },
     execution_remember: ({ projectId }) => rememberInBb(projectId),
-    section_pick: ({ projectId, hostId, folderId }) => {
-      const folder = folders().find((f) => f.id === folderId);
-      if (!folder || folder.projectId !== projectId)
-        throw userError("srv_section_not_on_device", { section: folder?.name ?? folderId });
-      const bound = bindFolder(folder, hostId);
-      if (!bound)
-        throw userError("srv_section_not_on_device", { section: folder?.name ?? folderId });
-      pendingSection.set(pendingKey(projectId, hostId), {
-        folderId,
-        at: Date.now(),
-      });
-      return { ok: true as const };
-    },
     section_bb_id: async ({ folderId }) => {
       const before = bbSectionSync.listSectionIds()[folderId] ?? null;
       const bbSectionId = await bbSectionSync.mirrorFolderCreated(folderId);
@@ -4646,19 +4656,22 @@ export default async function plugin(bb: BbPluginApi) {
       });
       return { ok: true as const, ...result };
     },
-    project_group_create: ({ name }) => {
-      const created = projectGroupsRepo.createGroup(name);
+    project_group_create: ({ name,parentId }) => {
+      const created = projectGroupsRepo.createGroup(name,parentId);
       changed();
       return created;
     },
-    project_group_rename: ({ groupId, name }) => {
-      projectGroupsRepo.renameGroup(groupId, name);
+    project_group_rename: async ({ groupId, name,parentId }) => {
+      const key=projectGroupKey(groupId);
+      const before=notificationStyles()[key]?.notifications;
+      projectGroupsRepo.renameGroup(groupId, name,parentId);
+      if(before!==notificationStyles()[key]?.notifications) await folderNotifications.syncProjectGroup(groupId).catch(()=>{});
       changed();
       return { ok: true as const };
     },
     project_group_delete: async ({ groupId }) => {
       const hadNotificationRule =
-        readStoredItemStyles()[projectGroupKey(groupId)]?.notifications !==
+        notificationStyles()[projectGroupKey(groupId)]?.notifications !==
         undefined;
       const affectedProjects = projectGroupsRepo.deleteGroup(groupId);
       prefsChanged();
@@ -4683,7 +4696,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (order) remoteChanged();
       else changed();
       if (prevGroupId !== groupId) {
-        const stored = readStoredItemStyles();
+        const stored = notificationStyles();
         const prevRule = prevGroupId
           ? stored[projectGroupKey(prevGroupId)]?.notifications
           : undefined;
@@ -4701,9 +4714,14 @@ export default async function plugin(bb: BbPluginApi) {
       }
       return { ok: true as const };
     },
-    project_group_reorder: ({ ids }) => {
-      projectGroupsRepo.reorderGroups(ids);
+    project_group_reorder: async ({ ids, move }) => {
+      const key = move && projectGroupKey(move.groupId);
+      const before = key ? notificationStyles()[key]?.notifications : undefined;
+      projectGroupsRepo.reorderGroups(ids, move);
       changed();
+      if (move && key && before !== notificationStyles()[key]?.notifications) {
+        await folderNotifications.syncProjectGroup(move.groupId).catch(() => {});
+      }
       return { ok: true as const };
     },
     project_group_notifications_set: async ({ groupId, level }) => {
@@ -4740,6 +4758,7 @@ export default async function plugin(bb: BbPluginApi) {
       tables: exportTables(db),
     }),
     backup_import: ({ backup, mode }) => {
+      const projectsBeforeImport = folderNotifications.configuredProjectIds();
       const parsed = parseBackup(backup);
       const counts = importTables(db, parsed.tables, mode ?? "replace");
       repoHosting.sync();
@@ -4758,7 +4777,9 @@ export default async function plugin(bb: BbPluginApi) {
       remoteChanged();
       prefsChanged();
       flagsChanged();
-      void folderNotifications.syncAllConfigured().catch(() => {});
+      void folderNotifications
+        .syncAllConfigured(projectsBeforeImport)
+        .catch(() => {});
       return Object.keys(parsed.settings).length > 0
         ? { ...counts, settingsNotRestored: true }
         : counts;
@@ -5126,15 +5147,6 @@ export default async function plugin(bb: BbPluginApi) {
    * The folder belongs to the project, never to the environment: `ownsPath`
    * stays false so retiring a chat's environment never touches a section.
    */
-  /**
-   * The section is usually chosen in the control BB renders beside the
-   * provider. It can also be chosen from the composer's own action, which
-   * only switches the environment — the inputs control may never mount. That
-   * pick is remembered here for the moment between the click and the send.
-   */
-  const pendingSection = new Map<string, { folderId: string; at: number }>();
-  const pendingKey = (projectId: string, hostId: string) =>
-    `${projectId}:${hostId}`;
   registerSectionEnvironmentProvider({
     bb,
     folders,
@@ -5151,11 +5163,6 @@ export default async function plugin(bb: BbPluginApi) {
             entry.folder.projectId === projectId && entry.state !== "archived",
         ),
     sectionArchiving: (hostId, folderPath) => archives.moving(hostId, folderPath),
-    getPendingFolderId: (projectId, hostId) =>
-      pendingSection.get(pendingKey(projectId, hostId))?.folderId,
-    clearPendingFolderId: (projectId, hostId) => {
-      pendingSection.delete(pendingKey(projectId, hostId));
-    },
   });
   const resolveCliPath = (file: string, cwd?: string) =>
     isAbsoluteRemote(file) ? file : resolveRemote(cwd ?? process.cwd(), file);
@@ -5448,7 +5455,7 @@ export default async function plugin(bb: BbPluginApi) {
             }),
           );
         } else if (args[0] === "project-group-rename") {
-          value = handlers.project_group_rename(
+          value = await handlers.project_group_rename(
             z
               .object({
                 groupId: z.string().min(1),

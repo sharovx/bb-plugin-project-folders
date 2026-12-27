@@ -13,8 +13,12 @@ export function PlaceDragGhost({ drag }: { drag: ActivePlaceDrag | null }) {
   const hint = composerHit
     ? t("Вставить в чат")
     : placement?.position === "inside"
-      ? placement.kind === "project"
-        ? placement.groupId
+      ? placement.kind !== "section"
+        ? (
+            placement.kind === "project"
+              ? placement.groupId
+              : placement.parentId
+          )
           ? t("Переместить в группу проектов")
           : t("Без группы (верхний уровень)")
         : t("Переместить в раздел")

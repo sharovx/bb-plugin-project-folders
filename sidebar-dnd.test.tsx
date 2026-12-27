@@ -70,6 +70,7 @@ async function mount(
   items: ItemStyles = { "p:a": { color: "red" } },
   sidebarPlaces: Record<string, SidebarPlace> = {},
   extraThreads: PluginSidebarThread[] = [],
+  nested = false,
 ) {
   const root = {
     hostId: "h",
@@ -128,6 +129,9 @@ async function mount(
     projectGroups: [
       { id: "work", name: "Work", sort: 0 },
       { id: "home", name: "Home", sort: 1 },
+      ...(nested
+        ? [{ id: "team", parentId: "work", name: "Team", sort: 2 }]
+        : []),
     ],
     projectGroupMembers: { a: "work", b: "work", c: "home" },
   };
@@ -319,7 +323,7 @@ it("files beside a chat in another project and survives a remount without changi
 
 it("shows a busy thread directly in a collapsed category and restores its original location", async () => {
   const { row, rpc, view } = await mount({}, {}, [
-    chat("running", { indicator: "working" }),
+    chat("running", { indicator: "runtime" }),
   ]);
   fireEvent.click(row("Home").querySelector("button")!);
   drag(row("running"), row("Home"));
@@ -511,6 +515,68 @@ it("reorders project groups and suppresses the click after a drag", async () => 
   expect(rpc.project_group_reorder).toHaveBeenCalledWith({
     ids: ["home", "work"],
   });
+});
+
+it("nests a project group at the center and rejects moving a parent into its descendant", async () => {
+  const { row, rpc } = await mount({}, {}, [], true);
+  expect(drag(row("Work"), row("Team"))).toBeUndefined();
+  expect(rpc.project_group_reorder).not.toHaveBeenCalled();
+  expect(drag(row("Home"), row("Team"))).toBe("inside");
+  expect(rpc.project_group_reorder).toHaveBeenCalledWith({
+    ids: ["work", "home", "team"],
+    move: { groupId: "home", parentId: "team" },
+  });
+});
+
+it("moves a nested group to the correct level on an edge drop", async () => {
+  const { row, rpc } = await mount({}, {}, [], true);
+  expect(drag(row("Team"), row("Home"), 4)).toBe("before");
+  expect(rpc.project_group_reorder).toHaveBeenCalledWith({
+    ids: ["work", "team", "home"],
+    move: { groupId: "team", parentId: null },
+  });
+});
+
+it("files a chat in an empty nested group and rolls its activity up to its ancestors", async () => {
+  const { row, rpc } = await mount(
+    {},
+    {},
+    [chat("running", { indicator: "runtime" })],
+    true,
+  );
+  drag(row("running"), row("Team"));
+  await waitFor(() =>
+    expect(rpc.sidebar_place).toHaveBeenCalledWith({
+      threadIds: ["running"],
+      target: { kind: "group", id: "team" },
+    }),
+  );
+  expect(
+    row("running")
+      .closest("[data-project-group-id]")
+      ?.getAttribute("data-project-group-id"),
+  ).toBe("team");
+  fireEvent.click(row("Team").querySelector("button")!);
+  expect(row("Team").querySelector(".pf-collapsed-status")).toBeTruthy();
+  fireEvent.click(row("Work").querySelector("button")!);
+  expect(row("Work").querySelector(".pf-collapsed-status")).toBeTruthy();
+});
+
+it("does not persist inherited group preferences when ordering its chats", async () => {
+  const target = { kind: "group", id: "team" } as const;
+  const { row, rpc } = await mount(
+    { "g:work": { notifications: "muted", hidden: false } },
+    { first: target, second: target },
+    [],
+    true,
+  );
+  expect(drag(row("second"), row("first"), 4)).toBe("before");
+  await waitFor(() =>
+    expect(rpc.item_style_save).toHaveBeenCalledWith({
+      key: "g:team",
+      style: { chatOrder: ["second", "first"] },
+    }),
+  );
 });
 
 it("reorders projects without duplicating machine copies", async () => {

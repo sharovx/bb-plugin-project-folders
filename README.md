@@ -59,13 +59,13 @@ Then:
 
 ### Sidebar tree, view switcher & Needs attention tray
 
-- **Create a project group from the sidebar:** Right-click **New project** or use a project's right-click or ellipsis menu. Choose **New project group** to create an empty top-level group without moving any projects.
-- **Top-level project groups, real folders & logical groups:** Organize projects inside top-level groups (Work, Clients, Personal) with their own icons, colors, hide toggles, and cascading notifications, nest real folder sections to any depth on disk, or group sections across paths and machines without moving files.
+- **Create a project group from the sidebar:** Right-click **New project** or use a project's right-click or ellipsis menu. Choose **New project group** to create an empty top-level group without moving any projects. Use a group's own menu to add a child subgroup; nested groups inherit hiding and notification rules unless a subgroup explicitly overrides them.
+- **Nested project groups, real folders & logical groups:** Organize projects inside groups and subgroups (Work, Clients, Personal) with their own icons, colors, hide toggles, and cascading notifications, nest real folder sections to any depth on disk, or group sections across paths and machines without moving files.
 - **Opt-in View Switcher (`Tree`, `Machines`, `Chats`):** Keep the classic folder tree untouched by default, or enable **Show view switcher in sidebar** under **Chat list** settings to switch instantly between folder view, machine-grouped view, and a flat list of the 30 newest active chats (with nested sub-chats and **Show all**).
 - **Smart folding & auto-collapse:** Idle sections collapse automatically (2 hours by default), and inactive sections fold behind **Show sections (N)** based on inactivity days and/or per-level section limits — while always keeping sections with open, unread, pinned, waiting, or running threads visible.
 - **Live search, filters, and folding:** Search project, group, section, and chat names in any sidebar view. Turn on **Unread**, **Working**, and **Pinned** together to see matching chat branches without duplicates. **Collapse all** and **Restore previous state** manage the current view without erasing later edits in other views.
 - **Footer Needs attention tray:** A live urgency-colored bell badge in BB's sidebar footer opens an upward dropdown over your current chat showing failed, waiting, and finished unread threads with each chat's **Project / Section** path, relative timestamp, and **Mark all as read**.
-- **Native BB 0.52 row indicators:** Supports mention titles, PR/branch metadata lines (enabled by default with a Chat list toggle), provider logos + context-usage rings, draft dots, command shortcut pills, and split mini-maps across all three row styles.
+- **Native BB 0.52 row indicators & collapsed status rollups:** Supports mention titles, PR/branch metadata lines (enabled by default with a Chat list toggle), provider logos + context-usage rings, draft dots, queued-message icons, command shortcut pills, and split mini-maps across all three row styles. Collapsed sections, projects, groups, and machines show compact status icons (folding extra states into a `+N` counter so narrow titles stay legible) for failed, queued, waiting, working, unread, unsent-draft, and flagged chats.
 - **Optional message timestamps:** Show local times above user messages, agent replies, or both. Choose a 12- or 24-hour clock and optional seconds; hover a timestamp for the full date. The feature is off by default.
 - **Nested child chats & windowing:** Forks and child threads indent cleanly beneath their parent; folding a branch preserves unread/running/error/input markers, and large trees render smoothly with windowed rows and feature-tested pagination.
 
@@ -90,19 +90,18 @@ Then:
 - **One-shot startup instructions:** Attach a kickoff request to the first message of every new chat in a project or section without writing it to disk.
 - **Inherited execution defaults:** Pin **Provider & Model** (with reasoning effort and service tier), **Permission mode** (`accept-edits`, `auto`, `full`), and — when [CLI Agents](https://github.com/VKirill/bb-plugin-cli-agents) is installed — the **Session agent** (Claude Code, Codex, OpenCode) at plugin, project, or section level. Each group inherits independently and seeds the composer without locking it.
 - **Native BB New thread integration:** The section tree integrates directly into BB's native New thread project chip and **Project section** environment picker (including **Hand off to new thread**). Choose **Folder mode** or an isolated **Git worktree**, and manage BB 0.51+ **Working folders** right from the project card.
+- **Optional new chat dialog:** Enable **Open new chats in a dialog** under **Tree view** to compose and start a new chat from the sidebar tree or management panel without leaving your current conversation. Drafts, destinations, models, reasoning, service tiers, permissions, and supported Git branches are saved per project and restored when reopening.
 - **Optional session context filtering:** On BB builds exposing `experimental_vkSessionPolicy`, narrow BB plugins, skills, MCP servers, and CLI plugins per plugin, project, or section.
 
 ---
 
 ### Batch control, drag-and-drop & hierarchical notifications
 
-- **Reorder in the sidebar.** Drag a row above or below a sibling. A line marks the insertion point. Drop a project on a group heading to join it, or on **No group (top level)** to leave. Drop a section on a compatible group to nest it. Press `Esc` to cancel.
-- **Arrange chats.** Drop one or more chats on a project, section, group or another chat. A line marks an exact insertion. A highlighted heading means the chat will join that list. Pinned chats stay first and child chats keep their parents. Open **Sorting** on the project or section to reset manual order.
-- **Drag changes the sidebar only.** A chat can appear in another project or directly under a top-level category while its agent keeps working in the original workspace. The badge shows where it works. Use **File back where it works** to clear the placement. To switch an idle chat’s working directory within its own project, use **Move to section…** in the chat menu.
-
 ![Batch Control — sidebar multi-select, batch drag-and-drop, native BB context menu with Bulk Reply and Copy @thread:ID, and folder-level muted notifications.](docs/images/batch-workflow.webp)
 
-- **Multi-select & pointer drag-and-drop:** Select ranges with `Shift + click` or toggle individual chats with `Shift + Cmd/Ctrl + click` while keeping `Cmd/Ctrl + click` for splits. Drag 1 or N selected chats onto any section or project root inside the sidebar, or drag outside the sidebar to open a split or insert `@thread:` mentions into the composer.
+- **Select and drag chats.** Use `Shift + click` for a range or `Shift + Cmd/Ctrl + click` to toggle individual chats. Drop on a project, section or group to file the selection, or beside another chat to set its position. Drag outside the sidebar to open a split or insert `@thread:` mentions into the composer.
+- **Arrange the tree.** A line marks where a row will go. Drop on the center of a compatible group to move into it, or on **No group (top level)** to lift a project or group out. Press `Esc` to cancel. The **Sorting** menu resets manual ordering for a project or section.
+- **Working folders.** Dragging changes only the sidebar. Even active chats can appear under another project or directly in a nested group. The badge shows where the chat works. Use **File back where it works** to clear the placement. Use **Move to section…** to change an idle chat’s workspace within its original project.
 - **Native BB context menu + quick actions:** Right-click any chat or selection to open BB's native thread menu (including bulk actions and **Bulk Reply** on BB 0.52) enriched with **Copy `@thread:ID`**, **Insert into current chat**, and **Move to section…**.
 - **Flag chats for later review:** Choose **Flag** or **Unflag** from the chat menu for one chat or a selection. The sidebar highlights flagged rows without changing read, pin, or sort state. Full backups include flags.
 - **Hierarchical notifications:** Set **Same as default / parent**, **All activity**, **Only when input is needed**, or **Muted** on any project, section, or group. Rules cascade to existing, new, and moved chats through BB's built-in `push-notifications` plugin while preserving lower-level overrides and per-chat choices, showing a subtle muted-bell icon beside silenced branches.
@@ -136,7 +135,7 @@ Then:
 
 | Area | Highlights |
 | --- | --- |
-| **Projects, sections & groups** | Top-level project groups (Work/Clients/Personal), real disk folders to any depth, logical folderless groups, off-tree & cross-device sections, drag-reorder |
+| **Projects, sections & groups** | Nested project groups (Work/Clients/Personal), real disk folders to any depth, logical folderless groups, off-tree & cross-device sections, drag-reorder |
 | **Sidebar & navigation** | `Tree` / `Machines` / `Chats` switcher, inactive section folding, auto-collapse, optional message timestamps, windowed rendering, pagination |
 | **Attention & notifications** | Footer **Needs attention** dropdown with urgency bell badge, hierarchical mute/filter modes per project/section/group |
 | **Multi-select & DnD** | `Shift + click` / `Shift + Cmd/Ctrl + click`, batch move to sections, drag out to split/composer, Bulk Reply, `@thread:ID` |

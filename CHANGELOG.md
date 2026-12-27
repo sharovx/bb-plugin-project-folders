@@ -1,12 +1,40 @@
 # Changelog
 
-## 0.24.1
+## 0.26.4 (sharovx)
+
+- Sync with upstream 0.26.3. Drag projects, groups and chats into nested project groups. Existing sidebar placements survive the upgrade.
+
+## 0.26.3 — 2026-12-26
+
+- Share native file tabs across chats in a project (#51, @Karatt)
+
+## 0.26.2 — 2026-12-26
+
+- Add a Windows drive selector to folder pickers (#44, @xsharov)
+
+## 0.26.1 — 2026-12-26
+
+- Remember execution settings for BB’s native new chat draft (#49, @Karatt)
+
+## 0.26.0
+
+- Add an optional **Open new chats in a dialog** mode under **Tree view** that lets you compose and launch a new chat from the sidebar tree or management panel without leaving the current conversation. Drafts persist per project together with their chosen destination, model, reasoning level, service tier, permission mode, and supported Git branch settings (clearing on launch and staying intact on failed sends), and choosing a specific device copy in the section picker keeps that copy over a pinned machine. Thanks to @Karatt for [#48](https://github.com/VKirill/bb-plugin-project-folders/pull/48).
+
+## 0.25.0
+
+- Show compact status icons on collapsed sections, projects, project groups, and machines for failed, queued, waiting, working, unread, unsent-draft, and flagged chats, plus queue status indicators on chat rows. Collapsed rows cap the visible strip to keep narrow titles readable (folding extra statuses into a `+N` counter while keeping the full list in tooltips and accessible labels) and scope rollups strictly to visible projects rendered inside each group or machine. Thanks to @Karatt for [#47](https://github.com/VKirill/bb-plugin-project-folders/pull/47).
+
+## 0.24.0
+
+- Organize sidebar project groups into nested subgroups without moving folders on disk. Subgroups inherit visibility and notification rules unless explicitly overridden, prevent circular nesting, promote child groups when a parent is deleted, and persist across version-2 full backups (while keeping version-1 backups readable). Thanks to @Karatt for [#46](https://github.com/VKirill/bb-plugin-project-folders/pull/46).
+
+## 0.24.1 (sharovx)
 
 - Drag active or idle chats directly into a project, section or top-level project group. Dragging changes only the sidebar, even between projects. The original workspace and export location stay intact.
 - Keep rapid drops in order, reveal the destination and roll back failed placements. Handle short gestures, list gaps, pinned rows and collapsed groups.
 - Keep the working-folder move in the chat menu. Clear stale placements when the workspace already matches and preserve newer filings when a deferred move completes.
 
-## 0.24.0
+## 0.24.0 (sharovx)
 
 - Reorder chats, project groups, projects and sections in the sidebar. Drop on a group to change membership. Chat and section ordering can be reset per list.
 - Merge the [Windows drive selector and path handling fixes](https://github.com/VKirill/bb-plugin-project-folders/pull/44).

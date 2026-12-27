@@ -21,6 +21,7 @@ export interface ProjectGroupHeadingProps {
   readonly name: string;
   readonly closed: boolean;
   readonly unread?: boolean;
+  readonly statusIcons?: React.ReactNode;
   readonly hidden?: boolean;
   readonly count?: number;
   readonly look: ProjectGroupLook;
@@ -52,6 +53,7 @@ export function ProjectGroupHeading({
   name,
   closed,
   unread = false,
+  statusIcons,
   hidden = false,
   count,
   look,
@@ -117,6 +119,7 @@ export function ProjectGroupHeading({
           <span className="pf-project-group-count">{count}</span>
         )}
         {notifications && <FolderMutedBadge resolved={notifications.resolved} />}
+        {closed && statusIcons}
       </button>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>

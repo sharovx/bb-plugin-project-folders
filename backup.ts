@@ -5,7 +5,7 @@ import { userError } from "./user-error";
 import { sidebarPlaceSchema } from "./src/modules/tree-data/contract";
 
 export const BACKUP_KIND = "bb-project-folders-backup";
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 export const DURABLE_TABLES = [
   "folders",
@@ -16,6 +16,7 @@ export const DURABLE_TABLES = [
   "project_rules",
   "project_order",
   "project_groups",
+  "fork_group_parents",
   "project_group_members",
   "sidebar_places",
   "execution_defaults",
@@ -59,6 +60,7 @@ export const backupTablesSchema = z.object({
   project_rules: tableRowsSchema,
   project_order: tableRowsSchema,
   project_groups: tableRowsSchema.default([]),
+  fork_group_parents: tableRowsSchema.default([]),
   project_group_members: tableRowsSchema.default([]),
   sidebar_places: z.array(
     sidebarPlaceSchema.extend({ threadId: z.string().min(1) }),
@@ -72,7 +74,7 @@ export const backupTablesSchema = z.object({
 
 export const backupPayloadSchema = z.object({
   kind: z.literal(BACKUP_KIND),
-  version: z.literal(BACKUP_VERSION),
+  version: z.union([z.literal(1), z.literal(BACKUP_VERSION)]),
   exportedAt: z.number(),
   pluginVersion: z.string().min(1),
   settings: z.record(z.string(), z.json()),
@@ -92,6 +94,7 @@ export const backupImportResultSchema = z.object({
   project_rules: z.number().int(),
   project_order: z.number().int(),
   project_groups: z.number().int(),
+  fork_group_parents: z.number().int(),
   project_group_members: z.number().int(),
   sidebar_places: z.number().int(),
   execution_defaults: z.number().int(),
@@ -105,8 +108,7 @@ export type BackupImportResult = z.infer<typeof backupImportResultSchema>;
 
 export function parseBackup(value: unknown): BackupPayload {
   const parsed = backupPayloadSchema.safeParse(value);
-  if (!parsed.success)
-    throw userError("file_backup_invalid");
+  if (!parsed.success) throw userError("file_backup_invalid");
   return parsed.data;
 }
 
@@ -116,7 +118,9 @@ function tableColumns(db: Database.Database, table: DurableTable): string[] {
   ).map((r) => r.name);
 }
 
-function asRow(value: unknown): Record<string, string | number | boolean | null> {
+function asRow(
+  value: unknown,
+): Record<string, string | number | boolean | null> {
   return rowSchema.parse(value);
 }
 
@@ -159,8 +163,7 @@ export function importBusyReason(db: Database.Database): ErrorId | null {
   }[]) {
     try {
       const state = (JSON.parse(row.data) as { state?: string }).state;
-      if (state && state !== "archived")
-        return "file_import_busy_archives";
+      if (state && state !== "archived") return "file_import_busy_archives";
     } catch {
       return "file_import_busy_archives";
     }
@@ -176,8 +179,7 @@ function insertRow(
   replace: boolean,
 ) {
   const cols = columns.filter((c) => Object.hasOwn(row, c));
-  if (!cols.length)
-    throw userError("file_backup_no_columns", { table });
+  if (!cols.length) throw userError("file_backup_no_columns", { table });
   const placeholders = cols.map(() => "?").join(",");
   const sql = replace
     ? `INSERT OR REPLACE INTO ${table} (${cols.join(",")}) VALUES (${placeholders})`
@@ -201,6 +203,7 @@ export function importTables(
     project_rules: 0,
     project_order: 0,
     project_groups: 0,
+    fork_group_parents: 0,
     project_group_members: 0,
     sidebar_places: 0,
     execution_defaults: 0,
@@ -219,6 +222,31 @@ export function importTables(
       for (const row of rows)
         insertRow(db, table, columns, asRow(row), mode === "merge");
       counts[table] = rows.length;
+    }
+    const groups = new Set(
+      (
+        db.prepare("SELECT id FROM project_groups").all() as { id: string }[]
+      ).map((g) => g.id),
+    );
+    const parents = new Map(
+      (
+        db.prepare("SELECT groupId,parentId FROM fork_group_parents").all() as {
+          groupId: string;
+          parentId: string;
+        }[]
+      ).map((r) => [r.groupId, r.parentId]),
+    );
+    for (const id of parents.keys()) {
+      const seen = new Set<string>();
+      for (
+        let cur: string | undefined = id;
+        cur !== undefined;
+        cur = parents.get(cur)
+      ) {
+        if (!groups.has(cur) || seen.has(cur))
+          throw userError("file_backup_invalid");
+        seen.add(cur);
+      }
     }
     db.prepare(`
       DELETE FROM sidebar_places

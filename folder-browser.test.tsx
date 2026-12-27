@@ -114,6 +114,13 @@ it.each([
     directories: [],
     expected: { destination: "D:\\ Work" },
   },
+  {
+    action: "falls back to the project name when moving from a Windows drive root",
+    source: "C:\\",
+    parent: "D:\\dest",
+    directories: [],
+    expected: { destination: "D:\\dest\\Project" },
+  },
 ])("$action", async ({ source, parent, directories, expected }) => {
   const { MoveDialog } = await import("./move-dialog");
   call.mockResolvedValueOnce({ path: parent, parent: null, directories });
@@ -214,3 +221,101 @@ it("chooses a folder typed but not confirmed: creates it, or takes the existing 
   await waitFor(() => expect(onChoose).toHaveBeenLastCalledWith("/work/Child"));
   expect(call).not.toHaveBeenCalled();
 });
+
+it.each([
+  {
+    title: "keeps relative path with leading space on Windows",
+    base: "C:\\work",
+    childName: " Work",
+    pickedPath: "C:\\work\\ Work",
+    buttonName: "Work",
+    expectedRelative: " Work",
+  },
+  {
+    title: "keeps 999-char nested path relative so it stays within the 1000-char limit",
+    base: "/work",
+    childName: "deep-leaf",
+    pickedPath: "/work/" + "a/".repeat(495) + "deep-leaf",
+    buttonName: "deep-leaf",
+    expectedRelative: "a/".repeat(495) + "deep-leaf",
+  },
+])(
+  "FolderDialog $title",
+  async ({ base, childName, pickedPath, buttonName, expectedRelative }) => {
+    const { FolderDialog } = await import(
+      "./src/modules/management/ui/dialogs/folder-dialog"
+    );
+    call.mockImplementation(async (method: string, input: any) => {
+      if (method === "locations")
+        return {
+          locations: [
+            {
+              hostId: "win",
+              name: "Host",
+              path: base,
+              available: true,
+              reason: null,
+            },
+          ],
+        };
+      if (method === "project_browse")
+        return {
+          path: input.path,
+          parent: null,
+          roots: base.includes("\\") ? ["C:\\", "D:\\"] : ["/"],
+          directories:
+            input.path === base
+              ? [{ name: childName, path: pickedPath }]
+              : [],
+        };
+      if (method === "archive_matches") return { archives: [] };
+      if (method === "create")
+        return {
+          id: "sec1",
+          projectId: "p1",
+          hostId: "win",
+          parentId: "parent-1",
+          name: input.name,
+          path: pickedPath,
+        };
+      return {};
+    });
+    const view = render(
+      <FolderDialog
+        modal={{
+          action: "create",
+          target: { projectId: "p1", folderId: "parent-1" },
+          folder: {
+            id: "parent-1",
+            projectId: "p1",
+            hostId: "win",
+            parentId: null,
+            name: "Area",
+            path: base,
+          } as never,
+        }}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    );
+    const pickBtn = view.getByRole("button", { name: "Choose folder" });
+    await waitFor(() =>
+      expect((pickBtn as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(pickBtn);
+    fireEvent.click(await view.findByRole("button", { name: buttonName }));
+    await view.findByText(pickedPath);
+    fireEvent.click(view.getByRole("button", { name: "Choose folder" }));
+    fireEvent.click(view.getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith("create", {
+        projectId: "p1",
+        folderId: "parent-1",
+        hostId: "win",
+        name: childName,
+        relativePath: expectedRelative,
+        allowFresh: false,
+      }),
+    );
+  },
+);

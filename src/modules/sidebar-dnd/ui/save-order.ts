@@ -40,8 +40,19 @@ export async function savePlaceDrop(
     const groups = [...data.projectGroups]
       .sort((a, b) => a.sort - b.sort || a.id.localeCompare(b.id))
       .map((g) => g.id);
-    const ids = insertAt(groups, [drop.id], drop.target, edge);
-    if (ids) await rpc.call("project_group_reorder", { ids });
+    const ids = drop.target
+      ? insertAt(groups, [drop.id], drop.target, edge)
+      : null;
+    const moving = data.projectGroups.find((g) => g.id === drop.id);
+    if (!moving) return;
+    if ((moving.parentId ?? null) !== drop.parentId) {
+      await rpc.call("project_group_reorder", {
+        ids: ids ?? groups,
+        move: { groupId: drop.id, parentId: drop.parentId },
+      });
+    } else if (ids) {
+      await rpc.call("project_group_reorder", { ids });
+    }
     return;
   }
   if (drop.kind === "project") {

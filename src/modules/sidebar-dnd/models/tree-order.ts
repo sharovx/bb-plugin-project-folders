@@ -6,6 +6,7 @@ import {
   projectKey,
 } from "../../../../preferences";
 import type { ProjectGroup } from "../../project-groups/contract";
+import { ancestors } from "../../project-groups/models/hierarchy";
 import { reparentTargets, type Folder } from "../../tree-data";
 import type { SidebarPlace } from "../../tree-data/contract";
 import { isWrongRoot, type DropRuleContext } from "./drop-rules";
@@ -41,7 +42,7 @@ export type PlaceSource =
   DraggablePlaceItem | { projectGroupId: string; label: string };
 
 export type PlaceDrop = { key: string; position: Position } & (
-  | { kind: "group"; id: string; target: string }
+  | { kind: "group"; id: string; parentId: string | null; target?: string }
   | { kind: "project"; id: string; groupId: string | null; target?: string }
   | {
       kind: "section";
@@ -92,15 +93,24 @@ export function planPlaceDrop(
   const edge = fraction < 0.5 ? "before" : "after";
   const group = tree.projectGroups.find((g) => key === `pg:${g.id}`);
   if ("projectGroupId" in source) {
+    const id = source.projectGroupId;
+    const moving = tree.projectGroups.find((g) => g.id === id);
+    if (!moving || tree.groupByMachine) return null;
+    if (key === UNGROUP_KEY && moving.parentId)
+      return { kind: "group", id, parentId: null, key, position: "inside" };
     if (
       !group ||
-      group.id === source.projectGroupId ||
-      !tree.projectGroups.some((g) => g.id === source.projectGroupId)
+      ancestors(tree.projectGroups, group.id).some((g) => g.id === id)
     )
       return null;
+    if (fraction >= 0.25 && fraction <= 0.75) {
+      if (group.id === moving.parentId) return null;
+      return { kind: "group", id, parentId: group.id, key, position: "inside" };
+    }
     return {
       kind: "group",
-      id: source.projectGroupId,
+      id,
+      parentId: group.parentId ?? null,
       target: group.id,
       key,
       position: edge,
