@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   createFakePluginHost,
   makeThreadResponse,
@@ -75,7 +75,8 @@ async function setup({
   ]);
   const filed: (string | null)[] = [];
   const options = {
-    file: (_threadId: string, folderId: string | null) => filed.push(folderId),
+    settled: vi.fn(),
+    file: vi.fn((_threadId: string, folderId: string | null, _projectId: string) => filed.push(folderId)),
     target: async () => ({
       id: "f1",
       projectId: "p1",
@@ -117,8 +118,32 @@ describe("native chat relocation", () => {
     try {
       await x.moves.move(input);
       expect(x.current()).toMatchObject({ id: "t1", environmentId: "e2" });
+      expect(x.options.settled).toHaveBeenCalledWith("t1");
       expect([...x.files]).toEqual(["/work/section/.bb/chats/t1"]);
       expect(x.moves.blocked("t1")).toBe(false);
+    } finally {
+      await x.h.harness.lifecycle.dispose();
+    }
+  });
+  it("settles an old manual placement even if the environment already matches", async () => {
+    const x = await setup();
+    try {
+      x.agentSwitchesDirectory();
+      expect(await x.moves.move(input)).toMatchObject({ asked: false });
+      expect(x.options.settled).toHaveBeenCalledWith("t1");
+      expect(x.sent).toHaveLength(0);
+    } finally {
+      await x.h.harness.lifecycle.dispose();
+    }
+  });
+  it("supplies the project on a deferred root move and only clears the matching placement", async () => {
+    const x = await setup({ supported: false });
+    try {
+      await x.moves.move({ ...input, folderId: null });
+      expect(x.options.file).toHaveBeenCalledWith("t1", null, "p1");
+      x.agentSwitchesDirectory();
+      await x.moves.finish("t1");
+      expect(x.options.settled).toHaveBeenCalledWith("t1", null);
     } finally {
       await x.h.harness.lifecycle.dispose();
     }

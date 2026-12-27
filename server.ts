@@ -168,9 +168,11 @@ const defaultProjectTemplate = `# Project rules
 
 import {
   folderSchema,
+  sidebarPlaceSchema,
   treeReadRpc,
   type Folder,
 } from "./src/modules/tree-data/contract";
+import { createSidebarPlaces } from "./src/modules/sidebar-dnd/server/places";
 import {
   createTreeListCache,
   type CachedEnvironment,
@@ -317,6 +319,13 @@ export const rpcContract = defineRpcContract({
   },
   group_delete: {
     input: z.object({ folderId: z.string().min(1) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  sidebar_place: {
+    input: z.object({
+      threadIds: z.array(z.string().min(1)).min(1).max(1000),
+      target: sidebarPlaceSchema.nullable(),
+    }),
     output: z.object({ ok: z.literal(true) }),
   },
   thread_place: {
@@ -978,7 +987,15 @@ export default async function plugin(bb: BbPluginApi) {
     `CREATE TABLE project_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE project_group_members (projectId TEXT PRIMARY KEY, groupId TEXT NOT NULL)`,
     `CREATE TABLE thread_flags (threadId TEXT PRIMARY KEY, flaggedAt INTEGER NOT NULL)`,
+    `CREATE TABLE sidebar_places (threadId TEXT PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL)`,
+    `CREATE TRIGGER sidebar_folder_removed AFTER DELETE ON folders BEGIN
+       DELETE FROM sidebar_places WHERE kind='folder' AND id=OLD.id;
+     END`,
+    `CREATE TRIGGER sidebar_group_removed AFTER DELETE ON project_groups BEGIN
+       DELETE FROM sidebar_places WHERE kind='group' AND id=OLD.id;
+     END`,
   ]);
+  const sidebarPlaces = createSidebarPlaces(bb, db);
   const projectGroupsRepo = createProjectGroupsRepo(db);
   const bbSectionSync = createBbSectionSync({ db, sdk: bb.sdk, log: bb.log });
   const loadCacheKeepaliveConfig = (): CacheKeepaliveConfig => {
@@ -1824,7 +1841,9 @@ export default async function plugin(bb: BbPluginApi) {
     return merged === (existing ?? "") ? null : merged;
   };
   async function roots() {
-    const projects = await bb.sdk.projects.list();
+    return rootsOf(await bb.sdk.projects.list());
+  }
+  function rootsOf(projects: Awaited<ReturnType<typeof bb.sdk.projects.list>>) {
     const order = new Map(
       (
         db.prepare("SELECT projectId, sort FROM project_order").all() as {
@@ -2718,6 +2737,7 @@ export default async function plugin(bb: BbPluginApi) {
     changed,
   });
   const dropProjectRows = (projectId: string) => {
+    db.prepare("DELETE FROM sidebar_places WHERE kind='project' AND id=?").run(projectId);
     db.prepare("DELETE FROM folders WHERE projectId=?").run(projectId);
     bbSectionSync.deleteProjectLinks(projectId);
     db.prepare("DELETE FROM project_order WHERE projectId=?").run(projectId);
@@ -2784,19 +2804,14 @@ export default async function plugin(bb: BbPluginApi) {
     },
     pendingExports: () => Promise.allSettled([...syncing.values()]),
     changed: remoteChanged,
-    settled: (threadId) =>
-      void db
-        .prepare("DELETE FROM thread_places WHERE threadId=?")
-        .run(threadId),
-    file: (threadId, folderId) => {
-      const thread = db
-        .prepare("SELECT projectId FROM thread_places WHERE threadId=?")
-        .get(threadId) as { projectId: string } | undefined;
-      const projectId =
-        thread?.projectId ??
-        folders().find((f) => f.id === folderId)?.projectId ??
-        null;
-      if (!projectId) return;
+    settled: (threadId, expectedFolderId) => {
+      if (expectedFolderId === undefined)
+        db.prepare("DELETE FROM thread_places WHERE threadId=?").run(threadId);
+      else
+        db.prepare("DELETE FROM thread_places WHERE threadId=? AND folderId IS ?")
+          .run(threadId, expectedFolderId);
+    },
+    file: (threadId, folderId, projectId) => {
       db.prepare("INSERT OR REPLACE INTO thread_places VALUES (?,?,?)").run(
         threadId,
         projectId,
@@ -2842,14 +2857,16 @@ export default async function plugin(bb: BbPluginApi) {
     sectionSyncIntervalMs: isVitest ? 0 : 30_000,
     cleanupIntervalMs: isVitest ? 0 : 60_000,
     fetchRemote: async () => {
-      const [environments, projectRoots, machines] = await Promise.all([
+      const prunePlaces = sidebarPlaces.preparePrune();
+      const [environments, projects, machines] = await Promise.all([
         listAll((p) => bb.sdk.environments.list(p)),
-        roots(),
+        bb.sdk.projects.list(),
         bb.sdk.hosts.list(),
       ]);
+      if (prunePlaces(projects)) changed();
       return {
         environments: environments as readonly CachedEnvironment[],
-        projectRoots,
+        projectRoots: rootsOf(projects),
         machines: machines.map((h) => ({
           id: h.id,
           name: h.name,
@@ -3048,6 +3065,7 @@ export default async function plugin(bb: BbPluginApi) {
         roots: listedRoots,
         bindings,
         places,
+        sidebarPlaces: sidebarPlaces.list(),
         sectionIds: bbSectionSync.listSectionIds(),
         machines: machines.map((h) => ({
           id: h.id,
@@ -3121,6 +3139,7 @@ export default async function plugin(bb: BbPluginApi) {
     session_policy_inventory: ({ scope }) => sessionPolicies.inventory(scope),
     thread_move: async (input) => {
       const result = await threadMoves.move(input);
+      if (sidebarPlaces.clear(input.threadId)) changed();
       await bbSectionSync.mirrorThreadPlace({
         threadId: input.threadId,
         projectId: input.projectId,
@@ -3237,6 +3256,11 @@ export default async function plugin(bb: BbPluginApi) {
       changed();
       return { ok: true as const };
     },
+    sidebar_place: async ({ threadIds, target }) => {
+      await sidebarPlaces.set(threadIds, target);
+      changed();
+      return { ok: true as const };
+    },
     thread_place: async ({ threadId, projectId, folderId }) => {
       const thread = await bb.sdk.threads.get({ threadId });
       if (thread.projectId !== projectId)
@@ -3246,8 +3270,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (folderId && !f) throw userError("srv_section_not_found");
       if (f && f.projectId !== projectId)
         throw userError("srv_thread_other_project");
-      // Filing a chat where it already works leaves nothing to remember.
-      if ((await naturalPlace(threadId)) === (folderId ?? null))
+      if (!thread.parentThreadId && (await naturalPlace(threadId)) === (folderId ?? null))
         db.prepare("DELETE FROM thread_places WHERE threadId=?").run(threadId);
       else
         db.prepare("INSERT OR REPLACE INTO thread_places VALUES (?,?,?)").run(
@@ -3255,6 +3278,7 @@ export default async function plugin(bb: BbPluginApi) {
           projectId,
           folderId,
         );
+      sidebarPlaces.clear(threadId);
       await bbSectionSync.mirrorThreadPlace({
         threadId,
         projectId,
@@ -3268,6 +3292,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
     thread_place_clear: async ({ threadId }) => {
       db.prepare("DELETE FROM thread_places WHERE threadId=?").run(threadId);
+      sidebarPlaces.clear(threadId);
       const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
       if (thread) {
         const fallback = await naturalPlace(threadId).catch(() => null);
@@ -4730,7 +4755,7 @@ export default async function plugin(bb: BbPluginApi) {
       currentGitignoreConfig = giRow
         ? parseGitignoreConfig(safeJson(giRow.data))
         : defaultGitignoreConfig;
-      changed();
+      remoteChanged();
       prefsChanged();
       flagsChanged();
       void folderNotifications.syncAllConfigured().catch(() => {});
@@ -5073,6 +5098,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
   });
   bb.events.on("thread.deleted", ({ thread }) => {
+    if (sidebarPlaces.clear(thread.id)) changed();
     rememberThreadSnapshot(thread);
     historyExport.clearCompletedFinalize(thread.id);
     folderNotifications.cleanupThread(thread.id);
@@ -5324,13 +5350,7 @@ export default async function plugin(bb: BbPluginApi) {
               folderId: args[3] === "-" ? null : args[3],
               hostId: args[4],
             });
-          value = await threadMoves.move(input);
-          await bbSectionSync.mirrorThreadPlace({
-            threadId: input.threadId,
-            projectId: input.projectId,
-            folderId: input.folderId,
-          });
-          await sync(input.threadId);
+          value = await handlers.thread_move(input);
         } else if (args[0] === "move-section") {
           const leaveSymlink = !argv.includes("--no-symlink");
           value = await handlers.section_move(

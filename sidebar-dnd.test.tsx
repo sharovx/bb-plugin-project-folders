@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { defaultPrefs, type ItemStyles } from "./preferences";
@@ -13,6 +19,9 @@ import {
   type ChatTarget,
 } from "./src/modules/sidebar-dnd/models/tree-order";
 import { isDetached } from "./src/modules/tree-data";
+import type { SidebarPlace } from "./src/modules/tree-data/contract";
+import { clearSidebarNotice } from "./src/modules/sidebar-actions";
+import { useSidebarFiling } from "./src/modules/sidebar-dnd/ui/use-sidebar-filing";
 
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
 beforeAll(async () => {
@@ -23,6 +32,7 @@ const originalHit = document.elementFromPoint;
 afterEach(() => {
   document.elementFromPoint = originalHit;
   cleanup();
+  clearSidebarNotice();
   localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -56,7 +66,11 @@ function chat(id: string, patch: Partial<PluginSidebarThread> = {}) {
   } as PluginSidebarThread;
 }
 
-async function mount(items: ItemStyles = { "p:a": { color: "red" } }) {
+async function mount(
+  items: ItemStyles = { "p:a": { color: "red" } },
+  sidebarPlaces: Record<string, SidebarPlace> = {},
+  extraThreads: PluginSidebarThread[] = [],
+) {
   const root = {
     hostId: "h",
     parentId: null,
@@ -119,7 +133,7 @@ async function mount(items: ItemStyles = { "p:a": { color: "red" } }) {
   };
   const ok = () => ({ ok: true });
   const rpc = {
-    list: () => data,
+    list: () => ({ ...data, sidebarPlaces: { ...sidebarPlaces } }),
     prefs_get: () => ({
       prefs: {
         ...defaultPrefs,
@@ -138,6 +152,21 @@ async function mount(items: ItemStyles = { "p:a": { color: "red" } }) {
     }),
     thread_place: vi.fn(ok),
     thread_move: vi.fn(ok),
+    sidebar_place: vi.fn(
+      async ({
+        threadIds,
+        target,
+      }: {
+        threadIds: string[];
+        target: SidebarPlace | null;
+      }) => {
+        for (const id of threadIds) {
+          if (target) sidebarPlaces[id] = target;
+          else delete sidebarPlaces[id];
+        }
+        return ok();
+      },
+    ),
     reorder: vi.fn(ok),
     project_group_assign: vi.fn(ok),
     project_group_reorder: vi.fn(ok),
@@ -156,6 +185,7 @@ async function mount(items: ItemStyles = { "p:a": { color: "red" } }) {
           chat("inside"),
           chat("pin", { isPinned: true }),
           chat("different", { projectId: "b" }),
+          ...extraThreads,
         ],
       },
       rpc,
@@ -163,7 +193,10 @@ async function mount(items: ItemStyles = { "p:a": { color: "red" } }) {
   );
   await view.findByText("first");
   const row = (name: string) =>
-    view.getByText(name).closest<HTMLElement>(".pf-heading, .pf-thread")!;
+    view
+      .getAllByText(name)
+      .find((el) => !el.closest(".pf-host-badge"))!
+      .closest<HTMLElement>(".pf-heading, .pf-thread")!;
   const order = () =>
     Array.from(
       view.baseElement.querySelectorAll<HTMLElement>("[data-pf-thread-id]"),
@@ -241,17 +274,19 @@ it("inserts a chat beside a chat in another section by filing only", async () =>
       style: { chatOrder: ["second", "inside"] },
     }),
   );
-  expect(rpc.thread_place).toHaveBeenCalledWith({
-    threadId: "second",
-    projectId: "a",
-    folderId: "s",
+  expect(rpc.sidebar_place).toHaveBeenCalledWith({
+    threadIds: ["second"],
+    target: { kind: "folder", id: "s" },
   });
+  expect(row("second").closest(".pf-folder")).toBe(
+    row("Section").closest(".pf-folder"),
+  );
+  expect(rpc.thread_place).not.toHaveBeenCalled();
   expect(rpc.thread_move).not.toHaveBeenCalled();
 });
 
-it("rejects unrelated projects and pin boundaries and cancels reorder on Escape", async () => {
+it("keeps pin boundaries and cancels reorder on Escape", async () => {
   const { row, rpc } = await mount();
-  expect(drag(row("second"), row("different"))).toBeUndefined();
   expect(drag(row("first"), row("pin"))).toBeUndefined();
   expect(drag(row("first"), row("third"), 28, true)).toBe("after");
   expect(drag(row("Group"), row("Child"))).toBeUndefined();
@@ -259,7 +294,212 @@ it("rejects unrelated projects and pin boundaries and cancels reorder on Escape"
   expect(rpc.section_reparent).not.toHaveBeenCalled();
   expect(rpc.item_style_save).not.toHaveBeenCalled();
   expect(rpc.thread_place).not.toHaveBeenCalled();
+  expect(rpc.sidebar_place).not.toHaveBeenCalled();
   expect(document.body.classList.contains("pf-place-dragging")).toBe(false);
+});
+
+it("files beside a chat in another project and survives a remount without changing its real project", async () => {
+  const saved = {};
+  const { row, rpc, view } = await mount({}, saved);
+  expect(drag(row("second"), row("different"), 4)).toBe("before");
+  await waitFor(() => expect(rpc.item_style_save).toHaveBeenCalled());
+  expect(rpc.sidebar_place).toHaveBeenCalledWith({
+    threadIds: ["second"],
+    target: { kind: "project", id: "b" },
+  });
+  view.lifecycle.unmount();
+  const again = await mount({}, saved);
+  const moved = again.row("second");
+  expect(moved.closest(".pf-project")).toBe(
+    again.row("different").closest(".pf-project"),
+  );
+  expect(moved.querySelector(".pf-host-badge")?.textContent).toBe("Alpha");
+  expect(again.view.getAllByText("second")).toHaveLength(1);
+});
+
+it("shows a busy thread directly in a collapsed category and restores its original location", async () => {
+  const { row, rpc, view } = await mount({}, {}, [
+    chat("running", { indicator: "working" }),
+  ]);
+  fireEvent.click(row("Home").querySelector("button")!);
+  drag(row("running"), row("Home"));
+  await waitFor(() =>
+    expect(
+      row("running")
+        .closest("[data-pf-chat-group]")
+        ?.getAttribute("data-pf-chat-group"),
+    ).toBe("pg:home"),
+  );
+  expect(row("running").closest(".pf-project")).toBeNull();
+  expect(rpc.sidebar_place).toHaveBeenCalledWith({
+    threadIds: ["running"],
+    target: { kind: "group", id: "home" },
+  });
+  expect(rpc.thread_move).not.toHaveBeenCalled();
+  fireEvent.contextMenu(row("running"));
+  fireEvent.click(await view.findByText("File back where it works"));
+  await waitFor(() =>
+    expect(rpc.sidebar_place).toHaveBeenLastCalledWith({
+      threadIds: ["running"],
+      target: null,
+    }),
+  );
+  expect(row("running").closest(".pf-project")).toBe(
+    row("first").closest(".pf-project"),
+  );
+});
+
+it("queues rapid moves of the same chat and keeps the last destination visible", async () => {
+  const { row, rpc } = await mount({});
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const save = rpc.sidebar_place.getMockImplementation()!;
+  rpc.sidebar_place.mockImplementationOnce(async (input) => {
+    await first;
+    return save(input);
+  });
+  drag(row("first"), row("Section"));
+  expect(row("first").closest(".pf-folder")).not.toBeNull();
+  drag(row("first"), row("Home"));
+  expect(rpc.sidebar_place).toHaveBeenCalledTimes(1);
+  expect(
+    row("first")
+      .closest("[data-pf-chat-group]")
+      ?.getAttribute("data-pf-chat-group"),
+  ).toBe("pg:home");
+  release();
+  await waitFor(() => expect(rpc.sidebar_place).toHaveBeenCalledTimes(2));
+  expect(rpc.sidebar_place).toHaveBeenLastCalledWith({
+    threadIds: ["first"],
+    target: { kind: "group", id: "home" },
+  });
+  expect(
+    row("first")
+      .closest("[data-pf-chat-group]")
+      ?.getAttribute("data-pf-chat-group"),
+  ).toBe("pg:home");
+});
+
+it("ignores an older list result until the latest successful move appears in the server tree", async () => {
+  const first: SidebarPlace = { kind: "folder", id: "s" };
+  const last: SidebarPlace = { kind: "group", id: "home" };
+  const rpc = { call: vi.fn(async () => ({ ok: true })) };
+  const refresh = vi.fn();
+  const onError = vi.fn();
+  const { result, rerender } = renderHook(
+    (sidebarPlaces: Record<string, SidebarPlace>) =>
+      useSidebarFiling(
+        { rpc, data: { sidebarPlaces }, refresh } as unknown as Parameters<
+          typeof useSidebarFiling
+        >[0],
+        onError,
+      ),
+    { initialProps: {} },
+  );
+  await act(async () => {
+    result.current.file(["one", "two"], first);
+    result.current.file(["one"], last);
+  });
+  expect(refresh).toHaveBeenCalledTimes(2);
+  rerender({ one: first, two: first });
+  expect(result.current.targets).toEqual({ one: last, two: first });
+  rerender({ one: last, two: first });
+  rerender({});
+  expect(result.current.targets).toEqual({});
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("files a mixed selection onto the destination even across the pinned boundary", async () => {
+  const { row, rpc } = await mount({});
+  for (const id of ["inside", "different"]) {
+    fireEvent.click(row(id).querySelector("a")!, {
+      shiftKey: true,
+      ctrlKey: true,
+    });
+  }
+  drag(row("inside"), row("pin"));
+  await waitFor(() =>
+    expect(rpc.sidebar_place).toHaveBeenCalledWith({
+      threadIds: ["inside", "different"],
+      target: { kind: "project", id: "a" },
+    }),
+  );
+  expect(rpc.sidebar_place).toHaveBeenCalledTimes(1);
+  expect(rpc.item_style_save).not.toHaveBeenCalled();
+});
+
+it("rolls back a failed filing and accepts a subsequent drop", async () => {
+  const { row, rpc, view } = await mount({});
+  rpc.sidebar_place.mockRejectedValueOnce(new Error("Section not found."));
+  drag(row("second"), row("Section"));
+  expect(await view.findByRole("alert")).toBeTruthy();
+  expect(row("second").closest(".pf-folder")).toBeNull();
+  drag(row("second"), row("Group"));
+  await waitFor(() =>
+    expect(row("second").closest(".pf-folder")).toBe(
+      row("Group").closest(".pf-folder"),
+    ),
+  );
+  expect(rpc.sidebar_place).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a moved row visible beyond the target's ten-chat limit", async () => {
+  const { row, view } = await mount(
+    {},
+    {},
+    Array.from({ length: 14 }, (_, i) => chat("beta-" + i, { projectId: "b" })),
+  );
+  expect(view.queryByText("beta-13")).toBeNull();
+  drag(row("third"), row("Beta"));
+  await waitFor(() =>
+    expect(row("third").closest(".pf-project")).toBe(
+      row("Beta").closest(".pf-project"),
+    ),
+  );
+  expect(view.getAllByText("third")).toHaveLength(1);
+});
+
+it("allows a child to return to its own project while its parent stays in a category", async () => {
+  const { row, rpc, view } = await mount(
+    {},
+    { first: { kind: "group", id: "home" } },
+    [chat("nested", { parentThreadId: "first" })],
+  );
+  fireEvent.click(row("first").querySelector(".pf-branch-toggle")!);
+  expect(
+    (await view.findByText("nested"))
+      .closest("[data-pf-chat-group]")
+      ?.getAttribute("data-pf-chat-group"),
+  ).toBe("pg:home");
+  drag(row("nested"), row("Alpha"));
+  await waitFor(() =>
+    expect(row("nested").closest(".pf-project")).toBe(
+      row("Alpha").closest(".pf-project"),
+    ),
+  );
+  expect(row("first").closest(".pf-project")).toBeNull();
+  expect(rpc.sidebar_place).toHaveBeenCalledWith({
+    threadIds: ["nested"],
+    target: { kind: "project", id: "a" },
+  });
+});
+
+it("falls back to the real project if a saved target is no longer available", async () => {
+  const { row } = await mount(
+    {},
+    {
+      first: { kind: "group", id: "deleted" },
+      second: { kind: "project", id: "deleted" },
+      third: { kind: "folder", id: "deleted" },
+    },
+  );
+  for (const id of ["first", "second", "third"]) {
+    expect(row(id).closest(".pf-project")).toBe(
+      row("Alpha").closest(".pf-project"),
+    );
+  }
 });
 
 it("reorders project groups and suppresses the click after a drag", async () => {

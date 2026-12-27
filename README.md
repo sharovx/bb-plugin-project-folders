@@ -97,7 +97,8 @@ Then:
 ### Batch control, drag-and-drop & hierarchical notifications
 
 - **Reorder in the sidebar.** Drag a row above or below a sibling. A line marks the insertion point. Drop a project on a group heading to join it, or on **No group (top level)** to leave. Drop a section on a compatible group to nest it. Press `Esc` to cancel.
-- **Arrange chats.** Drop next to another chat in the same project to change its position without changing its working folder. Pinned chats stay first and child chats keep their parents. Open the parent’s **Sorting** menu to reset manual order for that list. Dropping directly on a folder heading still uses the existing workspace move action.
+- **Arrange chats.** Drop one or more chats on a project, section, group or another chat. A line marks an exact insertion. A highlighted heading means the chat will join that list. Pinned chats stay first and child chats keep their parents. Open **Sorting** on the project or section to reset manual order.
+- **Drag changes the sidebar only.** A chat can appear in another project or directly under a top-level category while its agent keeps working in the original workspace. The badge shows where it works. Use **File back where it works** to clear the placement. To switch an idle chat’s working directory within its own project, use **Move to section…** in the chat menu.
 
 ![Batch Control — sidebar multi-select, batch drag-and-drop, native BB context menu with Bulk Reply and Copy @thread:ID, and folder-level muted notifications.](docs/images/batch-workflow.webp)
 

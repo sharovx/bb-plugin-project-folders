@@ -36,8 +36,12 @@ export {
   chatStyleKey,
   indexChatTree,
   planPlaceDrop,
+  sidebarTarget,
   UNGROUP_KEY,
   type ChatTarget,
+  type ChatDestination,
   type Position,
 } from "./models/tree-order";
-export { saveChatDrop, savePlaceDrop } from "./ui/save-order";
+export { saveChatOrder, savePlaceDrop } from "./ui/save-order";
+export { projectSidebarThreads } from "./models/sidebar-view";
+export { useSidebarFiling } from "./ui/use-sidebar-filing";

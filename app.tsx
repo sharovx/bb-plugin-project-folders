@@ -114,11 +114,15 @@ import {
   PlaceDragGhost,
   planPlaceDrop,
   rootForChat,
-  saveChatDrop,
+  projectSidebarThreads,
+  saveChatOrder,
   savePlaceDrop,
+  sidebarTarget,
   UNGROUP_KEY,
   usePlaceDrag,
   usePointerDrag,
+  useSidebarFiling,
+  type ChatDestination,
   type ChatTarget,
   type DropTargetEntry,
   type Position,
@@ -714,7 +718,7 @@ function FolderHeading({
 function Tree(props: PluginThreadListProps) {
   const language = useLanguage();
   const {
-    threads,
+    threads: sourceThreads,
     projects,
     status,
     hasMorePages,
@@ -723,9 +727,21 @@ function Tree(props: PluginThreadListProps) {
     fetchNextPage,
     fetchAllPages,
   } = useThreadPages();
-  const { rpc, data, error, refresh } = useTreeWithThreads(threads);
+  const tree = useTreeWithThreads(sourceThreads);
+  const { rpc, error, refresh } = tree;
+  const [moveError, setMoveError] = useState("");
+  const reportDropError = (reason: unknown) => {
+    setMoveError(errorText(reason));
+    showPluginError(reason);
+  };
+  const filing = useSidebarFiling(tree, reportDropError);
   const { flags: threadFlags } = useThreadFlags();
-  const { prefs, look } = useFolderLook(data.folders);
+  const { prefs, look } = useFolderLook(tree.data.folders);
+  const { data, threads, projected } = useMemo(
+    () => projectSidebarThreads(sourceThreads, projects, tree.data, filing.targets, prefs.view.groupByMachine),
+    [sourceThreads, projects, tree.data, filing.targets, prefs.view.groupByMachine],
+  );
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
   const listSettings = prefs.chatList;
   // Hidden projects and sections stay out of the tree unless «Show hidden» is on; their chats keep working.
   const {
@@ -811,8 +827,8 @@ function Tree(props: PluginThreadListProps) {
   useSelectionDismiss(selectionStore, props.experimental_scrollElement);
   const selectedIdSet = useMemo(() => new Set(selection.ids), [selection.ids]);
   const threadsById = useMemo(
-    () => new Map(threads.map((item) => [item.id, item])),
-    [threads],
+    () => new Map(sourceThreads.map((item) => [item.id, item])),
+    [sourceThreads],
   );
   const bulkTargets = useMemo(() => {
     if (selection.ids.length < 2) return undefined;
@@ -822,6 +838,12 @@ function Tree(props: PluginThreadListProps) {
     return resolved.length >= 2 ? resolved : undefined;
   }, [selection.ids, threadsById]);
   const treeRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!dropped.size) return;
+    const row = Array.from(treeRef.current?.querySelectorAll<HTMLElement>("[data-pf-thread-id]") ?? [])
+      .find((el) => dropped.has(el.dataset.pfThreadId!));
+    row?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [dropped]);
   const groupRowsRef = useRef<Map<string, string[]>>(new Map());
   groupRowsRef.current = new Map();
   const visibleOrderRef = useRef<string[]>([]);
@@ -842,6 +864,11 @@ function Tree(props: PluginThreadListProps) {
   };
   const dropTargetsRef = useRef<Map<string, DropTargetEntry>>(new Map());
   dropTargetsRef.current = new Map();
+  const chatDestination = (key: string): ChatDestination | undefined => {
+    if (!key.startsWith("pg:")) return dropTargetsRef.current.get(key);
+    const group = data.projectGroups.find((g) => g.id === key.slice(3));
+    return group ? { key, group } : undefined;
+  };
   const chatTargets = new Map<string, ChatTarget>();
   useLayoutEffect(() => {
     visibleOrderRef.current = getVisibleOrder();
@@ -868,7 +895,6 @@ function Tree(props: PluginThreadListProps) {
     [],
   );
   const [moveBusy, setMoveBusy] = useState(false);
-  const [moveError, setMoveError] = useState("");
   /** The chat was asked to switch its own working folder; it answers in a turn. */
   const [moveNotice, setMoveNotice] = useState("");
   const [selectedMove, setSelectedMove] = useState<{
@@ -920,6 +946,17 @@ function Tree(props: PluginThreadListProps) {
    * names the machine the chat runs on and its tooltip the folder it works in.
    */
   const worksIn = (chat: PluginSidebarThread) => {
+    const target = projected.get(chat.id);
+    if (target) {
+      const natural = naturalPlaceOf(chat, data.bindings);
+      if (target.kind === "folder" && natural === target.id) return;
+      if (target.kind === "project" && !natural && target.id === chat.projectId) return;
+      const origin = natural
+        ? data.folders.find((f) => f.id === natural)
+        : data.roots.find((r) => r.projectId === chat.projectId && r.hostId === chat.host?.id);
+      const label = origin?.name ?? projects.find((p) => p.id === chat.projectId)?.name ?? t("Без проекта");
+      return { label, path: `${t("Работает в")} ${origin?.path ?? label}` };
+    }
     const placedId = data.filed[chat.id];
     if (placedId === undefined) return undefined;
     const natural = naturalPlaceOf(chat, data.bindings);
@@ -945,7 +982,6 @@ function Tree(props: PluginThreadListProps) {
     chatsToMove: readonly PluginSidebarThread[],
     folder: Folder,
     root: boolean,
-    fromDrop = false,
   ) => {
     if (moveBusy || chatsToMove.length === 0) return;
     setMoveBusy(true);
@@ -985,7 +1021,7 @@ function Tree(props: PluginThreadListProps) {
       if (result.failures.length > 0) {
         const first = result.failures[0]!;
         setMoveError(first.error);
-        if (!fromDrop && result.moved === 0) setMovingChats(chatsToMove);
+        if (result.moved === 0) setMovingChats(chatsToMove);
       }
     } finally {
       setMoveBusy(false);
@@ -993,6 +1029,11 @@ function Tree(props: PluginThreadListProps) {
   };
   const unplaceChats = async (chatsToUnplace: readonly PluginSidebarThread[]) => {
     setMoveError("");
+    const visual = chatsToUnplace.filter((chat) => data.sidebarPlaces[chat.id]);
+    if (visual.length) {
+      filing.file(visual.map((chat) => chat.id), null);
+      selectionStore.clear();
+    }
     const filed = chatsToUnplace.filter(
       (chat) => data.filed[chat.id] !== undefined,
     );
@@ -1035,31 +1076,49 @@ function Tree(props: PluginThreadListProps) {
     scrollElement: props.experimental_scrollElement,
     disabled: moveBusy,
     context: dropContext,
-    getDropTarget: (key) => dropTargetsRef.current.get(key),
+    getDropTarget: chatDestination,
     chatTargets,
-    onInsert: (drop) => void applyDrop(async () => {
-      await saveChatDrop(orderContext, drop);
+    onReject: reportDropError,
+    onDrop: (draggedThreads, target, insertion) => {
+      const moving = insertion?.file ?? draggedThreads.filter((chat) =>
+        chatTargets.get(chat.id)?.entry?.key !== target?.key,
+      );
+      if (!insertion && !moving.length) return;
+      setMoveError("");
+      setMoveNotice("");
       selectionStore.clear();
-    }),
-    onDrop: (draggedThreads, target, evaluation) => {
-      if (evaluation.status === "none") {
-        const reason = dropReasonText(evaluation.reasonCode);
-        if (reason) setMoveError(reason);
-        return;
+      if (target && moving.length) {
+        markFoldersOpen([target.key]);
+        const ancestors = new Set<string>();
+        for (const chat of moving) {
+          let id = chat.parentThreadId;
+          while (id && !ancestors.has(id)) {
+            ancestors.add(id);
+            id = threadsById.get(id)?.parentThreadId ?? null;
+          }
+        }
+        if (ancestors.size) revealChatAncestors([...ancestors]);
+        if (filtering) resetSidebarFilters();
+        setDropped(new Set(moving.map((chat) => chat.id)));
       }
-      void performMoveChats(
-        draggedThreads,
-        target.folder,
-        target.root,
-        true,
+      filing.file(
+        moving.map((chat) => chat.id),
+        target ? sidebarTarget(target) : null,
+        async () => {
+          if (insertion) await saveChatOrder(orderContext, insertion);
+          if (moving.length) showSidebarNotice(
+            t("Перемещено {moved} из {total}")
+              .replace("{moved}", String(moving.length))
+              .replace("{total}", String(moving.length)),
+          );
+        },
       );
     },
   });
-  const activeDropKey = pointerDrag.activeDrag?.outsideSidebar
+  const activeDropKey = pointerDrag.activeDrag?.insertion
     ? null
-    : (pointerDrag.activeDrag?.dropKey ?? null);
-  const activeDropRefused =
-    pointerDrag.activeDrag?.evaluation?.status === "none";
+    : (pointerDrag.activeDrag?.destination?.key ?? null);
+  const activeDropRefused = !!pointerDrag.activeDrag?.refusal;
   const ensureBbSection = async (folderId: string): Promise<string | null> => {
     const res = await rpc.call("section_bb_id", { folderId });
     return res.bbSectionId;
@@ -1357,7 +1416,7 @@ function Tree(props: PluginThreadListProps) {
       opts?.priorityMode ?? "pinned-first",
     );
     if (!chatsView) {
-      const entry = dropTargetsRef.current.get(group);
+      const entry = chatDestination(group);
       const key = chatStyleKey(entry, group);
       indexChatTree(roots, entry, key, items[key]?.chatOrder, chatTargets);
     }
@@ -1368,6 +1427,7 @@ function Tree(props: PluginThreadListProps) {
       limit,
       hideIdleMs: opts?.hideIdleMs ?? listSettings.hideIdleHours * 60 * 60 * 1000,
       activeThreadId: props.activeThreadId,
+      revealedThreadIds: dropped,
       collapsed: filtering ? undefined : collapsedChats,
       expandedBranches: filtering ? new Set(branchParentIds(ts)) : expandedBranches,
     };
@@ -1383,7 +1443,7 @@ function Tree(props: PluginThreadListProps) {
     const nested = roots.some((root) => root.children.length > 0);
     const useBranchSlot = nested || Boolean(opts?.preserveNested);
     const bulkHasFiled = Boolean(
-      bulkTargets?.some((item) => data.filed[item.id] !== undefined),
+      bulkTargets?.some((item) => data.filed[item.id] !== undefined || data.sidebarPlaces[item.id]),
     );
     const renderNode = ({
       node,
@@ -1391,7 +1451,7 @@ function Tree(props: PluginThreadListProps) {
       expanded: open,
       summary,
     }: ChatRow<PluginSidebarThread>): React.ReactNode => {
-      const thread = node.thread;
+      const thread = threadsById.get(node.thread.id) ?? node.thread;
       const branch = node.children.length > 0;
       const rowSelected = selectedIdSet.has(thread.id);
       const row = (
@@ -1456,7 +1516,7 @@ function Tree(props: PluginThreadListProps) {
           }}
           worksIn={worksIn(thread)}
           onUnplace={
-            data.filed[thread.id] === undefined
+            data.filed[thread.id] === undefined && !data.sidebarPlaces[thread.id]
               ? undefined
               : () => void unplaceChats([thread])
           }
@@ -1488,7 +1548,7 @@ function Tree(props: PluginThreadListProps) {
     const pinnedKeys: string[] = [];
     for (let i = 0; i < shown.rows.length; i++) {
       const rowId = shown.rows[i]!.node.thread.id;
-      if (rowId === props.activeThreadId || selectedIdSet.has(rowId)) {
+      if (rowId === props.activeThreadId || selectedIdSet.has(rowId) || dropped.has(rowId)) {
         pinnedKeys.push(rowId);
       }
     }
@@ -1496,6 +1556,7 @@ function Tree(props: PluginThreadListProps) {
       <div
         className="pf-chats"
         data-pf-chat-group={domGroupKey}
+        data-pf-chat-container={chatsView ? undefined : group}
         style={{
           marginInlineStart:
             compact || useBranchSlot || chatsView ? 0 : treeLayout.chatOffset,
@@ -2006,7 +2067,6 @@ function Tree(props: PluginThreadListProps) {
         onToggleBusy={() => setBusyFilter((selected) => !selected)}
         onTogglePinned={togglePinnedFilter}
       />
-      <SidebarNotice />
       {error && (
         <p role="alert" className="text-destructive">
           {error}
@@ -2323,6 +2383,12 @@ function Tree(props: PluginThreadListProps) {
               const groupClosed = !filtering && isProjectClosed(groupKey);
               const groupMatched =
                 searching && group.name.toLowerCase().includes(needle);
+              const direct = shownThreads.filter((chat) =>
+                !chat.isArchived && chat.projectId === groupKey,
+              );
+              const groupChats = searching && !groupMatched
+                ? includeMatchedBranches(direct, (chat) => threadTitleMatches(chat, needle))
+                : direct;
               const renderedGroupRoots = groupClosed
                 ? []
                 : groupRoots
@@ -2333,13 +2399,14 @@ function Tree(props: PluginThreadListProps) {
               if (
                 filtering &&
                 renderedGroupRoots.length === 0 &&
+                groupChats.length === 0 &&
                 !(groupMatched && !statusFilter)
               ) {
                 return null;
               }
               const groupUnread =
                 listSettings.boldUnread &&
-                groupRoots.some((r) =>
+                (direct.some(isUnreadChat) || groupRoots.some((r) =>
                   hasFolderUnread({
                     folderId: r.id,
                     projectId: r.projectId,
@@ -2349,7 +2416,7 @@ function Tree(props: PluginThreadListProps) {
                     places: data.places,
                     threads,
                   }),
-                );
+                ));
               const groupNotifications = pushNotificationsAvailable
                 ? {
                     resolved: resolveProjectGroupNotification(group.id, items),
@@ -2370,6 +2437,7 @@ function Tree(props: PluginThreadListProps) {
                     name={group.name}
                     dropKey={groupKey}
                     dropPosition={placePosition(groupKey)}
+                    highlighted={activeDropKey === groupKey}
                     onPointerDown={(event) => placeDrag.onPointerDown(event, {
                       projectGroupId: group.id, label: group.name,
                     })}
@@ -2392,8 +2460,9 @@ function Tree(props: PluginThreadListProps) {
                     onToggleHidden={() => toggleProjectGroupHidden(group.id)}
                     onDelete={() => void deleteProjectGroup(group)}
                   />
-                  {!groupClosed && renderedGroupRoots.length > 0 && (
+                  {!groupClosed && (renderedGroupRoots.length > 0 || groupChats.length > 0) && (
                     <div className="pf-children" style={childrenStyle}>
+                      {groupChats.length > 0 && rows(groupChats, groupKey)}
                       {renderedGroupRoots}
                     </div>
                   )}
@@ -2440,6 +2509,7 @@ function Tree(props: PluginThreadListProps) {
       </button>
       <DragGhost drag={pointerDrag.activeDrag} />
       <PlaceDragGhost drag={placeDrag.activeDrag} />
+      <div className="pf-notice-overlay"><SidebarNotice /></div>
       {moveError && movingChats.length === 0 && (
         <div role="alert" className="pf-error pf-move-notice">
           {moveError}

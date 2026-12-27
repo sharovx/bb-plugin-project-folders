@@ -2,6 +2,7 @@ import { z } from "zod";
 import type Database from "better-sqlite3";
 import type { ErrorId } from "./errors/catalog";
 import { userError } from "./user-error";
+import { sidebarPlaceSchema } from "./src/modules/tree-data/contract";
 
 export const BACKUP_KIND = "bb-project-folders-backup";
 export const BACKUP_VERSION = 1;
@@ -16,6 +17,7 @@ export const DURABLE_TABLES = [
   "project_order",
   "project_groups",
   "project_group_members",
+  "sidebar_places",
   "execution_defaults",
   "session_policies",
   "preferences",
@@ -58,6 +60,9 @@ export const backupTablesSchema = z.object({
   project_order: tableRowsSchema,
   project_groups: tableRowsSchema.default([]),
   project_group_members: tableRowsSchema.default([]),
+  sidebar_places: z.array(
+    sidebarPlaceSchema.extend({ threadId: z.string().min(1) }),
+  ).default([]),
   execution_defaults: tableRowsSchema,
   session_policies: tableRowsSchema,
   preferences: tableRowsSchema,
@@ -88,6 +93,7 @@ export const backupImportResultSchema = z.object({
   project_order: z.number().int(),
   project_groups: z.number().int(),
   project_group_members: z.number().int(),
+  sidebar_places: z.number().int(),
   execution_defaults: z.number().int(),
   session_policies: z.number().int(),
   preferences: z.number().int(),
@@ -196,6 +202,7 @@ export function importTables(
     project_order: 0,
     project_groups: 0,
     project_group_members: 0,
+    sidebar_places: 0,
     execution_defaults: 0,
     session_policies: 0,
     preferences: 0,
@@ -213,6 +220,11 @@ export function importTables(
         insertRow(db, table, columns, asRow(row), mode === "merge");
       counts[table] = rows.length;
     }
+    db.prepare(`
+      DELETE FROM sidebar_places
+      WHERE (kind='folder' AND id NOT IN (SELECT id FROM folders))
+         OR (kind='group' AND id NOT IN (SELECT id FROM project_groups))
+    `).run();
   })();
   return counts;
 }

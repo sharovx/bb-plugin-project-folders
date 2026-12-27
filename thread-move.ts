@@ -6,6 +6,7 @@ import { userError } from "./user-error";
 const jobSchema = z.object({
   threadId: z.string(),
   projectId: z.string(),
+  folderId: z.string().nullable().optional(),
   hostId: z.string(),
   from: z.string(),
   to: z.string(),
@@ -37,13 +38,13 @@ export function makeThreadMoves(
     canonical: (hostId: string, path: string) => string;
     changed: () => void;
     /** The move landed: the chat is listed by its new folder, not by hand. */
-    settled?: (threadId: string) => void;
+    settled?: (threadId: string, expectedFolderId?: string | null) => void;
     /**
      * List the chat under the destination while its folder has not followed
      * yet. Not every provider has the directory tool, so the tree must show
      * the move the user made even when the workspace cannot.
      */
-    file?: (threadId: string, folderId: string | null) => void;
+    file?: (threadId: string, folderId: string | null, projectId: string) => void;
   },
 ) {
   const db = bb.storage.database();
@@ -98,6 +99,7 @@ export function makeThreadMoves(
         : {
             threadId: thread.id,
             projectId: thread.projectId,
+            folderId: input.folderId,
             hostId: folder.hostId,
             from,
             to: folder.path,
@@ -109,7 +111,11 @@ export function makeThreadMoves(
           chat: thread.title || thread.id,
           path: job.to,
         });
-      if (job.from === job.to) return { path: job.to };
+      if (job.from === job.to) {
+        options.settled?.(thread.id);
+        options.changed();
+        return { path: job.to, asked: false };
+      }
       let existence = (
         await bb.sdk.hosts.pathsExist({
           hostId: job.hostId,
@@ -159,7 +165,7 @@ export function makeThreadMoves(
             thread.id,
             JSON.stringify({ ...job, asked: Date.now() }),
           );
-          options.file?.(thread.id, input.folderId ?? null);
+          options.file?.(thread.id, input.folderId, input.projectId);
           await bb.sdk.threads.send({
             threadId: thread.id,
             // The chat is idle by now; "start" keeps this a turn of its own.
@@ -190,6 +196,7 @@ export function makeThreadMoves(
         });
       }
       db.prepare("DELETE FROM thread_moves WHERE threadId=?").run(thread.id);
+      options.settled?.(thread.id);
       options.changed();
       return { path: job.to, asked: false };
     } finally {
@@ -273,7 +280,7 @@ export function makeThreadMoves(
       });
     }
     db.prepare("DELETE FROM thread_moves WHERE threadId=?").run(threadId);
-    options.settled?.(threadId);
+    if (job.folderId !== undefined) options.settled?.(threadId, job.folderId);
     options.changed();
     return "moved";
   }

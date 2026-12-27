@@ -1401,6 +1401,23 @@ body.pf-place-dragging * {
   width: 16px;
   height: 16px;
 }
+.pf-notice-overlay {
+  position: sticky;
+  bottom: 4px;
+  height: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.pf-notice-overlay .pf-sidebar-notice {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--popover, var(--background));
+  color: var(--popover-foreground, var(--foreground));
+}
+.pf-notice-overlay button { pointer-events: auto; }
 
 .pf-chat-settings {
   display: grid;

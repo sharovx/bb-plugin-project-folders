@@ -101,7 +101,7 @@ bb project-folders restore <archive-id>
 
 In the main sidebar tree, drag a project, project group, section or folderless group to a row edge to reorder it. The center of a compatible group accepts members. Drag a grouped project to **No group (top level)** to ungroup it. Section moves preserve disk paths and folder containment. Press Escape to cancel.
 
-Drag one or more chats alongside another chat in the same project to file and order them without changing working folders. A drop directly on a section or project heading retains the usual move behavior. Pinned chats and nested branches retain their boundaries. Manual ordering is saved per parent in item preferences and can be reset from its sorting menu.
+Drag one or more chats onto another chat or a project, section or project group heading. These placements affect the sidebar only. They are stored separately from workspace assignments and native BB sections. Active chats keep running in their original project and folder. Use **File back where it works** to clear the placement. The chat menu's **Move to section…** action can change the working directory within the original project.
 
 These settings live in the Projects & Sections management page and section/project cards:
 

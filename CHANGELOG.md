@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.1
+
+- Drag active or idle chats directly into a project, section or top-level project group. Dragging changes only the sidebar, even between projects. The original workspace and export location stay intact.
+- Keep rapid drops in order, reveal the destination and roll back failed placements. Handle short gestures, list gaps, pinned rows and collapsed groups.
+- Keep the working-folder move in the chat menu. Clear stale placements when the workspace already matches and preserve newer filings when a deferred move completes.
+
 ## 0.24.0
 
 - Reorder chats, project groups, projects and sections in the sidebar. Drop on a group to change membership. Chat and section ordering can be reset per list.

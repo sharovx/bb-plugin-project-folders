@@ -3,12 +3,26 @@ import type { DropRow } from "../models/tree-order";
 
 const EDGE = 32;
 const STEP = 10;
+const DRAG_THRESHOLD = 5;
 
 export function hitRow(x: number, y: number): DropRow | null {
-  const row = document
-    .elementFromPoint?.(x, y)
-    ?.closest<HTMLElement>("[data-pf-drop-key], [data-pf-thread-id]");
-  if (!row) return null;
+  const hit = document.elementFromPoint?.(x, y);
+  if (!hit) return null;
+  const row = hit.closest<HTMLElement>(
+    "[data-pf-drop-key], [data-pf-thread-id]",
+  );
+  if (!row) {
+    const key = hit.closest<HTMLElement>("[data-pf-chat-container]")?.dataset
+      .pfChatContainer;
+    if (
+      !key ||
+      hit.closest(
+        'button:not(.pf-show-more), a, input, textarea, select, [role="button"]:not(.pf-show-more), [role="menu"], [role="menuitem"], [contenteditable="true"]',
+      )
+    )
+      return null;
+    return { key, thread: false, fraction: 0.5 };
+  }
   const key = row.dataset.pfThreadId ?? row.dataset.pfDropKey;
   if (!key) return null;
   const { top, height } = row.getBoundingClientRect();
@@ -95,10 +109,12 @@ export function useDragGesture<Source, Drag>(options: Options<Source, Drag>) {
         e.pointerId === undefined ||
         pointerId === undefined ||
         e.pointerId === pointerId;
+      const crossedThreshold = (e: PointerEvent) =>
+        Math.hypot(e.clientX - startX, e.clientY - startY) >= DRAG_THRESHOLD;
       const move = (e: PointerEvent) => {
         if (!matches(e)) return;
         if (!started) {
-          if (Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return;
+          if (!crossedThreshold(e)) return;
           started = true;
           document.body.classList.add("pf-place-dragging");
         }
@@ -107,9 +123,9 @@ export function useDragGesture<Source, Drag>(options: Options<Source, Drag>) {
       const cleanup = () => {
         stopScrolling();
         if (started) document.body.classList.remove("pf-place-dragging");
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", cancel);
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", cancel, true);
         window.removeEventListener("blur", finish);
         window.removeEventListener("keydown", keydown);
         teardown.current = null;
@@ -126,6 +142,7 @@ export function useDragGesture<Source, Drag>(options: Options<Source, Drag>) {
       };
       const up = (e: PointerEvent) => {
         if (!matches(e)) return;
+        started ||= crossedThreshold(e);
         const { disabled, scrollElement, resolve, onDrop } = latest.current;
         const drag =
           started && !disabled
@@ -149,9 +166,9 @@ export function useDragGesture<Source, Drag>(options: Options<Source, Drag>) {
         if (started) e.preventDefault();
         finish();
       };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", cancel);
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", cancel, true);
       window.addEventListener("blur", finish);
       window.addEventListener("keydown", keydown);
       teardown.current = cleanup;

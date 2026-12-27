@@ -19,20 +19,11 @@ type OrderContext = Pick<
     sortSectionsByActivity: boolean;
   };
 
-export async function saveChatDrop(
-  { rpc, items, saveItem }: OrderContext,
+export async function saveChatOrder(
+  { items, saveItem }: OrderContext,
   drop: ChatDrop,
 ) {
-  const { entry, styleKey } = drop.target;
-  if (entry) {
-    for (const chat of drop.file) {
-      await rpc.call("thread_place", {
-        threadId: chat.id,
-        projectId: entry.folder.projectId,
-        folderId: entry.root ? null : entry.folder.id,
-      });
-    }
-  }
+  const { styleKey } = drop.target;
   const current = items[styleKey];
   await saveItem(styleKey, {
     ...current,

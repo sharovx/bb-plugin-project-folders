@@ -1,9 +1,14 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { ChatNode } from "../../../../chat-tree";
-import { folderKey, projectKey } from "../../../../preferences";
+import {
+  folderKey,
+  projectGroupKey,
+  projectKey,
+} from "../../../../preferences";
 import type { ProjectGroup } from "../../project-groups/contract";
 import { reparentTargets, type Folder } from "../../tree-data";
-import { evaluateDrop, type DropRuleContext } from "./drop-rules";
+import type { SidebarPlace } from "../../tree-data/contract";
+import { isWrongRoot, type DropRuleContext } from "./drop-rules";
 
 export type Edge = "before" | "after";
 export type Position = Edge | "inside";
@@ -13,6 +18,16 @@ export interface DropTargetEntry {
   readonly key: string;
   readonly folder: Folder;
   readonly root: boolean;
+}
+
+export type ChatDestination =
+  DropTargetEntry | { key: string; group: ProjectGroup };
+
+export function sidebarTarget(entry: ChatDestination): SidebarPlace {
+  if ("group" in entry) return { kind: "group", id: entry.group.id };
+  return entry.root
+    ? { kind: "project", id: entry.folder.projectId }
+    : { kind: "folder", id: entry.folder.id };
 }
 
 export interface DraggablePlaceItem {
@@ -146,7 +161,7 @@ export function planPlaceDrop(
 }
 
 export interface ChatTarget {
-  entry: DropTargetEntry | undefined;
+  entry: ChatDestination | undefined;
   styleKey: string;
   parentId: string | null;
   pinned: boolean;
@@ -154,9 +169,10 @@ export interface ChatTarget {
 }
 
 export function chatStyleKey(
-  entry: DropTargetEntry | undefined,
+  entry: ChatDestination | undefined,
   group: string,
 ) {
+  if (entry && "group" in entry) return projectGroupKey(entry.group.id);
   return entry && !entry.root
     ? folderKey(entry.folder.id)
     : projectKey(entry?.folder.projectId ?? group);
@@ -164,7 +180,7 @@ export function chatStyleKey(
 
 export function indexChatTree(
   roots: ChatNode<PluginSidebarThread>[],
-  entry: DropTargetEntry | undefined,
+  entry: ChatDestination | undefined,
   styleKey: string,
   order: readonly string[] | undefined,
   targets: Map<string, ChatTarget>,
@@ -227,7 +243,7 @@ export function planChatDrop(
       !dest ||
       source.styleKey === target.styleKey ||
       source.parentId ||
-      evaluateDrop([chat], dest.folder, dest.root, context).status !== "all"
+      ("folder" in dest && isWrongRoot(chat, dest.folder, dest.root, context))
     )
       return null;
     file.push(chat);
